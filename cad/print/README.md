@@ -1,15 +1,21 @@
 # Solar Finder & Tracker: print files
 
-The finder's case and solar filter parts, printed and in use (13 Dec 2026). Pictures of each part are in
+The finder's case, solar filter parts and optional risers, printed and in use (13–14 Dec 2026). Pictures of each part are in
 `sft-print-parts.png`.
 
 | File | Part | Size (mm) |
 |---|---|---|
 | `sft-case-body.stl` | Case body with the finder-shoe foot and the square boss the filter cap fits on | 52 × 67 × 57 |
 | `sft-case-lid.stl` | Lid: screws onto the open side of the body, with the speaker grille | 67 × 44 × 6 |
-| `sft-lens-holder.stl` | Lens holder: keeps the M12 lens straight, 14 mm hole | 36.6 × 36.6 × 4 |
+| `sft-lens-holder.stl` | Lens holder: goes in the filter cap behind the ring, round the lens, to keep it straight; 14 mm hole | 36.6 × 36.6 × 4 |
 | `sft-filter-cap.stl` | Solar filter cap, 27 mm window | 40 × 40 × 27 |
 | `sft-filter-ring.stl` | Ring that clamps the 32–34 mm square of ISO 12312-2 film inside the cap | 36.7 × 36.7 × 7 |
+| `sft-riser-small.stl` | Optional riser, small: fits the scope's finder shoe and takes the finder's foot on top, held with an M4 bolt | 41 × 44 × 68 |
+| `sft-riser-large.stl` | Optional riser, large: the same, taller | 41 × 44 × 96 |
+
+**Risers (optional, 14 Dec 2026):** if a solar filter on the front of the main scope blocks part of the finder's
+view (a dark corner or edge in its live view), a riser lifts the finder above it. Pick the smaller one that
+clears your filter. An M4 bolt in the hole at the top holds the finder's foot in the riser. Pictures: `sft-riser-small.png`, `sft-riser-large.png`.
 
 ## Licence
 These print files are licensed under Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0):
