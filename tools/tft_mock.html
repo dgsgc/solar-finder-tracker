@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SFT screen mockups</title>
+<style>
+:root{--bg:#14161a;--fg:#e8e6e1;--mut:#9a978f;--line:#2c2f35;--acc:#f2802e}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;color:var(--acc)}
+p{margin:4px 0 10px;color:var(--mut)}
+.row{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.dev{display:flex;flex-direction:column;align-items:center;gap:6px}
+canvas{background:#000;border:10px solid #22252b;border-radius:6px;image-rendering:pixelated}
+.cap{font-size:13px;color:var(--mut);text-align:center;max-width:340px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+button,select{background:#23262c;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
+.led{width:34px;height:34px;border-radius:50%;border:3px solid #333;box-shadow:0 0 18px 4px currentColor;background:currentColor}
+kbd{background:#23262c;border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:13px}
+</style></head><body><main>
+<h1>SFT · screen mockups (2.4″ TFT, landscape 320 × 240)</h1>
+<p>Drawn at the screen's real pixel size: the box ×2, the lists below ×1. Black background and huge coloured text, for a backlit screen read in the case's shade under a hood. The status light beside each screen shows the colour the WS2812 would be.</p>
+
+<h2>Try it: the box with its knob</h2>
+<p>Driven by the preview's pretend finder (<code>/status</code>), so the scene buttons below change it. Keys: <kbd>←</kbd> <kbd>→</kbd> turn the knob, <kbd>Space</kbd> push (START / STOP), <kbd>Enter</kbd> Confirm, <kbd>Esc</kbd> Return.</p>
+<div class="ctl" id="scenes"></div>
+<div class="ctl">
+ <button onclick="knob(-1)">⟲ turn</button><button onclick="knob(1)">turn ⟳</button>
+ <button onclick="push()">push (START/STOP)</button><button onclick="confirmB()">Confirm</button><button onclick="ret()">Return</button>
+</div>
+<div class="row"><div class="dev"><canvas id="live"></canvas><div class="led" id="liveLed"></div><div class="cap" id="liveCap"></div></div></div>
+
+<h2>Every status (Status screen)</h2>
+<div class="row" id="gal1"></div>
+<h2>The other screens (turn the knob)</h2>
+<div class="row" id="gal2"></div>
+</main>
+<script>
+// ---- Palette: the same colours the status light uses (RGB565-friendly, bright on black) ----
+const C={bg:'#000',fg:'#ffffff',dim:'#8a8a8a',line:'#303030',amber:'#ffb000',blue:'#3aa0ff',green:'#2ee06a',red:'#ff3b30',
+  grey:'#b0b0b0',orange:'#f2802e',target:'#2ee06a',sun:'#ffb000'};
+// Status per finder state: word, colour, flashing, what the big number is.
+function look(s,t){
+  const m=s.mode,st=s.stateText||'';
+  if(!s.camOk||m==='error') return {word:'ERROR',col:C.red,flash:true,msg:s.hint||'Camera failed'};
+  if(s.exp==='nofilter') return {word:'FILTER?',col:C.red,flash:true,msg:'Too bright at the shortest exposure. CHECK THE SOLAR FILTER.'};
+  if(m==='idle') return {word:s.targetSet?'READY':'SET UP',col:C.grey,msg:s.targetSet?'Push to start':'Set the target first (turn to Set target)'};
+  if(m==='waiting'&&s.wait&&s.wait.seen) return {word:'SUN FOUND',col:C.amber,flash:true,msg:'Stop the GoTo. Taking over when still'};
+  if(m==='waiting') return {word:'WAITING',col:C.amber,msg:'GoTo the Sun now'};
+  if(m==='finding') return {word:'SEARCHING',col:C.blue,msg:'Slewing to the Sun'};
+  if(m==='calibrating') return {word:'CALIBRATING',col:C.blue,msg:'Each direction moves the Sun 4 px'};
+  if(/HOLDING/.test(st)) return {word:'HOLDING',col:C.green,msg:'Centred, guiding'};
+  return {word:'CENTRING',col:C.blue,msg:'Moving the Sun to the target'};
+}
+const SCENES=['setup','idle','waiting','found','calibrating','centring','holding','finding','nofilter','error'];
+const PAGES=['Status','Details','Set target','Calibrate','Settings'];
+
+// ---- Drawing helpers (map onto Arduino_GFX: fillRect, drawCircle, setFont + print) ----
+function font(px,b){return (b?'800 ':'500 ')+px+'px "Helvetica Neue",Helvetica,Arial,sans-serif';}
+function txt(x,c,s,px,col,b,al){x.font=font(px,b);x.fillStyle=col;x.textAlign=al||'left';x.textBaseline='alphabetic';x.fillText(s,c[0],c[1]);}
+function fit(x,s,maxW,px,b){let p=px;x.font=font(p,b);while(p>10&&x.measureText(s).width>maxW){p-=2;x.font=font(p,b);}return p;}
+function wrap(x,s,px,maxW){x.font=font(px);const w=s.split(' '),out=[];let l='';for(const k of w){const t=l?l+' '+k:k;if(x.measureText(t).width>maxW&&l){out.push(l);l=k;}else l=t;}if(l)out.push(l);return out;}
+function dots(x,W,H,page){const n=PAGES.length,g=12,x0=W/2-(n-1)*g/2;for(let i=0;i<n;i++){x.beginPath();x.arc(x0+i*g,H-8,i===page?4:2.5,0,7);x.fillStyle=i===page?C.fg:C.dim;x.fill();}}
+
+// Small live view: the Sun and the target cross, scaled from the frame.
+function liveView(x,s,bx,by,bw,bh){
+  x.fillStyle='#0b0b0b';x.fillRect(bx,by,bw,bh);x.strokeStyle=C.line;x.strokeRect(bx+.5,by+.5,bw-1,bh-1);
+  const k=bw/(s.w||320);
+  if(s.sun&&s.sun.found){x.beginPath();x.arc(bx+s.sun.x*k,by+s.sun.y*k,Math.max(3,s.sun.d*k/2),0,7);x.fillStyle='#fff6d8';x.fill();}
+  if(s.targetSet&&s.target){const tx=bx+s.target.x*k,ty=by+s.target.y*k;x.strokeStyle=C.target;x.lineWidth=2;
+    x.beginPath();x.moveTo(tx-9,ty);x.lineTo(tx-3,ty);x.moveTo(tx+3,ty);x.lineTo(tx+9,ty);x.moveTo(tx,ty-9);x.lineTo(tx,ty-3);x.moveTo(tx,ty+3);x.lineTo(tx,ty+9);x.stroke();x.lineWidth=1;}
+}
+
+// All screens are landscape, 320 x 240 (decided 2 Dec 2026): bigger status word, shallower hood,
+// and the live view is the camera's own 4:3 shape.
+function drawStatus(x,W,H,s,t){
+  const L=look(s,t),on=!L.flash||Math.floor(t*2.5)%2===0;
+  // State word: as big as fits the width.
+  const wp=fit(x,L.word,W-16,46,true);
+  txt(x,[W/2,48],on?L.word:'',wp,L.col,true,'center');
+  // The big number: error in arcmin while guiding, otherwise something useful for the state.
+  let big='',unit='';
+  if((s.mode==='centring')&&s.sun.found){big=(s.errArcmin<10?s.errArcmin.toFixed(1):Math.round(s.errArcmin))+'′';unit='off target';}
+  else if(s.mode==='calibrating'){big='2/4';unit='RA−  2.4 of 4 px';}
+  else if(s.mode==='waiting'&&s.wait.seen){big=(3-Math.min(3,s.wait.stillS)).toFixed(0)+' s';unit='still to take over';}
+  else if(s.mode==='finding'){big=(s.pc.search+1)+'/48';unit='search slews';}
+  if(big){
+    // Number on the left, live view on the right, message underneath.
+    txt(x,[94,128],big,fit(x,big,176,62,true),C.fg,true,'center');txt(x,[94,152],unit,15,C.dim,false,'center');
+    liveView(x,s,190,64,120,90);
+    wrap(x,L.msg,17,W-20).slice(0,2).forEach((l,i)=>txt(x,[W/2,186+i*20],l,17,C.fg,false,'center'));
+  }else{
+    // Bigger live view in the middle, message underneath.
+    liveView(x,s,W/2-72,62,144,108);
+    wrap(x,L.msg,17,W-20).slice(0,2).forEach((l,i)=>txt(x,[W/2,196+i*20],l,17,C.fg,false,'center'));
+  }
+  return L;
+}
+const ROW0=52,ROWH=23;
+function drawRows(x,W,rows,sel){rows.forEach((r,i)=>{const y=ROW0+i*ROWH;if(i===sel){x.fillStyle='#1d2a3a';x.fillRect(0,y-17,W,22);}
+  txt(x,[10,y],r[0],15,C.dim);txt(x,[W-10,y],r[1],16,i===sel?C.blue:C.fg,true,'right');});}
+function header(x,W,title,col,right){x.fillStyle=col;x.fillRect(0,0,W,28);txt(x,[8,21],title,17,'#000',true);if(right)txt(x,[W-8,20],right,12,'#000',false,'right');}
+function drawDetails(x,W,H,s){header(x,W,'DETAILS',C.grey,'firmware 2 Dec');
+  drawRows(x,W,[['Sun',s.sun.found?`${s.sun.x.toFixed(0)}, ${s.sun.y.toFixed(0)}   ⌀ ${s.sun.d.toFixed(0)} px`:'not seen'],['Off target',s.errPx.toFixed(1)+' px'],
+   ['Exposure',(s.cfg.autoexp?'auto ':'')+s.cfg.aec],['Peak / sky',s.sun.peak+' / '+s.sun.bg],['Guide speed RA / DEC',s.cal.valid?s.cal.raSid+'× / '+s.cal.decSid+'×':'not calibrated'],
+   ['Camera',s.sensor+'  '+s.w+' × '+s.h],['Free memory',Math.round(s.largest/1024)+' KB'],['WiFi SolarFinder','1 connected']],-1);}
+function drawTarget(x,W,H,s,ui){header(x,W,'SET TARGET',C.orange);
+  if(ui.count>0){txt(x,[W/2,150],String(ui.count),100,C.orange,true,'center');txt(x,[W/2,192],'Hands off the mount',18,C.fg,false,'center');return;}
+  if(ui.count===0){txt(x,[W/2,110],'Target set',30,C.green,true,'center');txt(x,[W/2,142],'at '+s.sun.x.toFixed(0)+', '+s.sun.y.toFixed(0),17,C.fg,false,'center');return;}
+  // Instructions on the left, the live view on the right.
+  wrap(x,'Centre the Sun in the MAIN camera by hand, then press Confirm. 5 s countdown, then 2 s average.',16,150).forEach((l,i)=>txt(x,[10,54+i*20],l,16,C.fg));
+  liveView(x,s,172,46,140,105);}
+function drawCal(x,W,H,s){header(x,W,'CALIBRATE',C.blue);
+  drawRows(x,W,[['Saved','yes, 2 Dec 14:05'],['RA speed',s.cal.raSid+'× sidereal'],['DEC speed',s.cal.decSid+'× sidereal'],['DEC backlash','2.5 s']],-1);
+  wrap(x,'Recalibrate after a meridian flip or after moving the finder. Confirm: start (about 4 min).',16,W-20).forEach((l,i)=>txt(x,[10,156+i*21],l,16,C.fg));}
+// The same items, in the same order, as the firmware (Tft.ino).
+const SET=[['Auto exposure','on'],['Exposure','40'],['Lens focal','15.2 mm'],['Close enough','0.5 px'],['Keep guiding','on'],['RA only','off'],['Buzzer','active'],['Frame size','640 × 480'],['Upside down','no']];
+const SET_VIS=6;  // rows on screen; the list scrolls to keep the chosen one in view
+function drawSettings(x,W,H,s,ui){header(x,W,'SETTINGS',C.grey,(ui.sel+1)+' / '+SET.length);
+  const top=Math.max(0,Math.min(ui.sel-SET_VIS+2,SET.length-SET_VIS));
+  drawRows(x,W,SET.slice(top,top+SET_VIS).map((r,i)=>[r[0],ui.edit&&top+i===ui.sel?'◀ '+r[1]+' ▶':r[1]]),ui.sel-top);
+  if(top>0)txt(x,[W/2,40],'▲',10,C.dim,false,'center');if(top+SET_VIS<SET.length)txt(x,[W/2,ROW0+SET_VIS*ROWH-8],'▼',10,C.dim,false,'center');
+  txt(x,[W/2,H-26],ui.edit?'Turn to change · Confirm keeps':'Turn to pick · Confirm to change',14,C.dim,false,'center');}
+
+function render(cv,s,page,t,ui){
+  const x=cv.getContext('2d'),W=cv.width,H=cv.height;x.fillStyle=C.bg;x.fillRect(0,0,W,H);let L=look(s,t);
+  if(page===0)drawStatus(x,W,H,s,t);else if(page===1)drawDetails(x,W,H,s);else if(page===2)drawTarget(x,W,H,s,ui);
+  else if(page===3)drawCal(x,W,H,s);else drawSettings(x,W,H,s,ui);
+  if(page!==0){const on=!L.flash||Math.floor(t*2.5)%2===0;x.fillStyle=on?L.col:'#000';x.fillRect(0,H-16,W,16);txt(x,[6,H-3],L.word,12,'#000',true);} // state strip on other pages
+  else dots(x,W,H,page);
+  return L;
+}
+function sizeCanvas(cv,scale){cv.width=320;cv.height=240;cv.style.width=320*scale+'px';cv.style.height=240*scale+'px';}
+
+// ---- Live device ----
+let st=null,page=0,ui={count:-1,sel:0,edit:false};const live=document.getElementById('live');sizeCanvas(live,2);
+async function poll(){try{st=await (await fetch('/status')).json();}catch(e){}setTimeout(poll,700);}poll();
+function knob(d){if(page===4&&ui.edit)return;
+  if(page===4){const n=ui.sel+d;if(n>=0&&n<SET.length){ui.sel=n;return;}}  // turning walks the settings list first
+  page=(page+d+PAGES.length)%PAGES.length;ui.count=-1;ui.edit=false;if(page===4)ui.sel=d>0?0:SET.length-1;}
+function cmd(c){fetch('/cmd?do='+c);}
+function push(){cmd(st&&st.mode!=='idle'?'stop':'start');}
+function confirmB(){if(page===2&&ui.count<0){ui.count=5;const tk=setInterval(()=>{ui.count--;if(ui.count<=0){clearInterval(tk);ui.count=0;cmd('settarget');setTimeout(()=>ui.count=-1,2500);}},1000);}
+  else if(page===3)cmd('calibrate');else if(page===4)ui.edit=!ui.edit;}
+function ret(){if(page===4&&ui.edit)ui.edit=false;else{page=0;ui.count=-1;}}
+document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){knob(-1);}else if(e.key==='ArrowRight'){knob(1);}else if(e.key===' '){push();}else if(e.key==='Enter'){confirmB();}else if(e.key==='Escape'){ret();}else return;e.preventDefault();});
+document.getElementById('scenes').innerHTML=SCENES.map(n=>`<button onclick="fetch('/mock?scene=${n}')">${n}</button>`).join('');
+function frame(){const t=performance.now()/1000;if(st){const L=render(live,st,page,t,ui);const led=document.getElementById('liveLed');
+  led.style.color=(!L.flash||Math.floor(t*2.5)%2===0)?L.col:'#222';document.getElementById('liveCap').textContent=PAGES[page]+' · '+st.stateText;}
+  requestAnimationFrame(frame);}frame();
+
+// ---- Galleries: pretend status per scene, built in the page (same rules as the preview server) ----
+function fake(n){const s={mode:'idle',camOk:true,w:320,h:240,sun:{found:true,x:171.4,y:112.8,d:13,peak:231,bg:12},target:{x:160,y:120},errPx:11.6,errArcmin:28.3,
+  targetSet:true,exp:'ok',stateText:'IDLE',hint:'',wait:{seen:false,stillS:0},cal:{valid:true,raSid:0.48,decSid:0.51},cfg:{aec:40,autoexp:1},sensor:'OV2640',largest:34804,pc:{search:5}};
+  const m={setup:()=>{s.targetSet=false},waiting:()=>{s.mode='waiting';s.sun.found=false},found:()=>{s.mode='waiting';s.wait={seen:true,stillS:1.2}},
+   calibrating:()=>{s.mode='calibrating'},centring:()=>{s.mode='centring';s.stateText='CENTRING'},holding:()=>{s.mode='centring';s.stateText='HOLDING';s.sun.x=160.6;s.sun.y=119.7;s.errPx=0.7;s.errArcmin=0.4},
+   finding:()=>{s.mode='finding';s.sun.found=false},nofilter:()=>{s.exp='nofilter';s.sun.found=false},error:()=>{s.mode='error';s.camOk=false;s.hint='Calibration failed: RA moved 0.2 px in 4 min. Check the ST-4 lead.';s.sun.found=false}};
+  (m[n]||(()=>{}))();return s;}
+function gallery(id,items){const g=document.getElementById(id);g.innerHTML='';const cvs=items.map(([cap,s,p,u])=>{const d=document.createElement('div');d.className='dev';
+  const c=document.createElement('canvas');sizeCanvas(c,1);const led=document.createElement('div');led.className='led';
+  const k=document.createElement('div');k.className='cap';k.textContent=cap;d.append(c,led,k);g.append(d);return [c,led,s,p,u];});
+  setInterval(()=>{const t=performance.now()/1000;for(const [c,led,s,p,u] of cvs){const L=render(c,s,p,t,u);led.style.color=(!L.flash||Math.floor(t*2.5)%2===0)?L.col:'#222';}},200);}
+gallery('gal1',SCENES.map(n=>[n,fake(n),0,{count:-1,sel:0}]));
+gallery('gal2',[['Details',fake('holding'),1,{}],['Set target',fake('idle'),2,{count:-1}],['Set target: countdown',fake('idle'),2,{count:3}],
+  ['Calibrate',fake('idle'),3,{}],['Settings',fake('idle'),4,{sel:2,edit:false}],['Settings: changing',fake('idle'),4,{sel:2,edit:true}],['Settings: scrolled',fake('idle'),4,{sel:7,edit:false}]]);
+</script></body></html>

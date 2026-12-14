@@ -1,0 +1,6 @@
+SolarFinder/secrets.h
+build/
+docs/install/
+tools/sim/out/
+__pycache__/
+.DS_Store

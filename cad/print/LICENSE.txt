@@ -1,0 +1,7 @@
+Solar Finder & Tracker print files (case body, case lid, lens holder, filter cap, filter ring)
+from astroimagingtools.com
+
+Licensed under the Creative Commons Attribution-NonCommercial 4.0 International licence (CC BY-NC 4.0).
+https://creativecommons.org/licenses/by-nc/4.0/
+
+You may print, change and share these files, giving credit, but not sell them or prints made from them.

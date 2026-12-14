@@ -1,0 +1,24 @@
+# The finder's spoken phrases (DFPlayer test, 9 Dec 2026). One per line: number | text.
+# Spell names the way they're said ("A S I Air"). tools/voice/make_sd.sh turns them into sd/mp3/0001.mp3 ... and SolarFinder/VoiceTracks.h (lengths).
+1 | Solar finder ready.
+2 | Check that your solar filters are on.
+3 | Finding the Sun.
+4 | Sun found.
+5 | Learning how the mount moves.
+6 | Sun centred. [pilot] Locked on.
+7 | Now take a Preview in the A-S-I-Air app, and press Save.
+8 | Is the Sun in your main camera's picture? Answer on your phone.
+9 | No Sun in the picture. Searching. Take a new Preview, and press Save.
+10 | The Sun is off the middle. Centring. Take a new Preview, and press Save.
+11 | Centred in your main camera. Target saved.
+12 | Lost the Sun.
+13 | Stopped.
+14 | Something's wrong. Check your phone.
+15 | No Sun found in your main camera. Check the finder's bracket.
+16 | The A-S-I-Air has too many devices connected. Close other apps using it.
+17 | Mount connected.
+18 | Voice test. One, two, three.
+19 | Taking a Preview with your main camera.
+20 | No Sun in the picture. Searching.
+21 | The Sun is off the middle. Centring.
+22 | Your Preview exposure is too long for the Sun. Set a shorter exposure in the A-S-I-Air app.

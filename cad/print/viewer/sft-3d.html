@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solar Finder & Tracker: 3D view</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f8,#0f1115);--panel:light-dark(#fff,#171b21);--line:light-dark(#d5dae1,#2a313b);--ink:light-dark(#11151a,#e8ecf1);--mut:light-dark(#5a6573,#9aa5b3);--acc:#f08a3c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+header{max-width:1240px;margin:0 auto;padding:20px 16px 8px}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.1;margin:0 0 6px}
+header p{margin:0;color:var(--mut);max-width:70ch}
+main{max-width:1240px;margin:0 auto;padding:12px 16px 32px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+/* the viewer: everything below is what a host page needs (#sft3d and its parts) */
+#sft3d-stage{position:relative;background:#0b0d11;border:1px solid var(--line);border-radius:14px;overflow:hidden;height:min(70vh,620px);min-height:340px;touch-action:none}
+#sft3d-stage canvas{display:block;width:100%;height:100%}
+#sft3d-tip{position:absolute;pointer-events:none;background:rgba(15,17,21,.94);color:#e8ecf1;border:1px solid #2a313b;border-radius:8px;padding:6px 10px;font-size:13px;max-width:260px;display:none}
+#sft3d-tip b{display:block;font-size:14px}
+#sft3d-hint{position:absolute;left:12px;bottom:10px;color:#9aa5b3;font-size:13px;pointer-events:none}
+#sft3d-load{position:absolute;inset:0;display:grid;place-items:center;color:#9aa5b3;padding:20px;text-align:center}
+.sft3d-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.sft3d-card h2{font-size:13px;margin:0 0 6px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.sft3d-card label{display:flex;align-items:center;gap:10px;min-height:38px;cursor:pointer;font-size:15px}
+.sft3d-card input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+.sft3d-card input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+.sft3d-sw{width:14px;height:14px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.3)}
+.sft3d-card small{color:var(--mut);font-size:13px}
+.sft3d-card button{font:inherit;font-size:15px;min-height:44px;width:100%;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.sft3d-card button:focus-visible,.sft3d-card input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+aside{display:flex;flex-direction:column;gap:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>The finder in 3D</h1>
+<p>Spin it with a finger or the mouse, pinch or scroll to zoom. Pull the parts apart with the slider to see how it goes together. Tap a part to see what it is.</p>
+</header>
+<main>
+<div id="sft3d-stage"><div id="sft3d-load">Loading the 3D view…</div><div id="sft3d-tip"></div><div id="sft3d-hint">Drag to turn · pinch or scroll to zoom</div></div>
+<aside>
+ <div class="sft3d-card"><h2>Take it apart</h2><input id="sft3d-explode" type="range" min="0" max="1" step="0.01" value="0" aria-label="Pull the parts apart"><small>Slide right to pull the parts apart, in the order they go together.</small>
+ <label><input id="sft3d-see" type="checkbox"> See through the case</label></div>
+ <div class="sft3d-card"><h2>Parts</h2><div id="sft3d-parts"></div><small>Grey names are stand-ins for the parts you buy, not print files.</small></div>
+ <div class="sft3d-card"><button id="sft3d-reset" type="button">Reset the view</button></div>
+</aside>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="models.js"></script>
+<script>
+(function(){
+const load=document.getElementById('sft3d-load');
+const gl=(()=>{try{const c=document.createElement('canvas');return !!(c.getContext('webgl')||c.getContext('experimental-webgl'))}catch(e){return false}})();
+if(!window.THREE||!window.SFT_PARTS||!gl){load.textContent='The 3D view needs WebGL, which this browser has turned off or can\'t load.';return}
+const T=THREE,stage=document.getElementById('sft3d-stage'),tip=document.getElementById('sft3d-tip');
+const r=new T.WebGLRenderer({antialias:true});r.setPixelRatio(Math.min(2,window.devicePixelRatio||1));r.setClearColor(0x0b0d11);
+stage.appendChild(r.domElement);load.remove();
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(35,1,1,5000);
+scene.add(new T.HemisphereLight(0xffffff,0x334455,0.75));
+const sun=new T.DirectionalLight(0xffffff,0.75);sun.position.set(80,140,120);scene.add(sun);
+const fill=new T.DirectionalLight(0xffffff,0.3);fill.position.set(-120,40,-80);scene.add(fill);
+const root=new T.Group();root.rotation.x=-Math.PI/2;scene.add(root);  // model: z up, looks along +y
+const SPREAD=16,list=document.getElementById('sft3d-parts'),meshes=[];
+for(const p of SFT_PARTS){
+ let g;
+ if(p.standin){
+  if(p.kind==='cyl'){g=new T.CylinderGeometry(p.size[0],p.size[0],p.size[1],40);}  // three's cylinder runs along y already
+  else g=new T.BoxGeometry(p.size[0],p.size[1],p.size[2]);
+  g.translate(p.at[0],p.at[1],p.at[2]);
+ }else{g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p.v,3));g.setIndex(p.i);}
+ g.computeVertexNormals();
+ const m=new T.Mesh(g,new T.MeshStandardMaterial({color:p.colour,roughness:p.standin?0.5:0.75,metalness:p.key==='lens'?0.3:0,
+   transparent:p.key==='film',opacity:p.key==='film'?0.88:1,side:T.DoubleSide,flatShading:!p.standin}));
+ m.userData=p;root.add(m);meshes.push(m);
+ const l=document.createElement('label');
+ l.innerHTML='<input type="checkbox" checked><span class="sft3d-sw" style="background:'+p.colour+'"></span><span'+(p.standin?' style="color:var(--mut)"':'')+'>'+p.name+'</span>';
+ l.querySelector('input').addEventListener('change',e=>{m.visible=e.target.checked;draw()});list.appendChild(l);
+}
+const box=new T.Box3().setFromObject(root),centre=box.getCenter(new T.Vector3()),radius=box.getSize(new T.Vector3()).length()/2;
+const ctl=new T.OrbitControls(cam,r.domElement);ctl.enableDamping=true;ctl.target.copy(centre);
+function resetView(){const d=radius*3.2/Math.min(1,Math.pow(cam.aspect,0.85));
+ cam.position.copy(centre).add(new T.Vector3(0.75,0.45,-0.95).normalize().multiplyScalar(d));ctl.target.copy(centre);ctl.update();draw()}
+const ex=document.getElementById('sft3d-explode');
+// Keep the whole finder in view as it comes apart: follow its middle, and back off if it no longer fits.
+function frame(){const b=new T.Box3();for(const m of meshes)if(m.visible)b.expandByObject(m);if(b.isEmpty())return;
+ const c=b.getCenter(new T.Vector3()),need=b.getSize(new T.Vector3()).length()/2*3.2/Math.min(1,Math.pow(cam.aspect,0.85));
+ const dir=cam.position.clone().sub(ctl.target);const d=Math.max(dir.length(),need);
+ ctl.target.copy(c);cam.position.copy(c).add(dir.setLength(d));ctl.update()}
+ex.addEventListener('input',()=>{const k=+ex.value;for(const m of meshes)m.position.y=m.userData.step*SPREAD*k;frame();draw()});
+const see=document.getElementById('sft3d-see');
+see.addEventListener('change',()=>{for(const m of meshes)if(m.userData.key==='body'||m.userData.key==='lid'){
+ m.material.transparent=see.checked;m.material.opacity=see.checked?0.22:1;m.material.depthWrite=!see.checked;m.material.needsUpdate=true}draw()});
+document.getElementById('sft3d-reset').addEventListener('click',()=>{ex.value=0;ex.dispatchEvent(new Event('input'));resetView()});
+const ray=new T.Raycaster(),ptr=new T.Vector2();
+function pick(e){const b=r.domElement.getBoundingClientRect();ptr.set((e.clientX-b.left)/b.width*2-1,-(e.clientY-b.top)/b.height*2+1);
+ ray.setFromCamera(ptr,cam);const hit=ray.intersectObjects(meshes.filter(m=>m.visible))[0];
+ if(!hit){tip.style.display='none';return}const p=hit.object.userData;
+ tip.innerHTML='<b>'+p.name+'</b>'+p.note;tip.style.display='block';
+ tip.style.left=Math.min(e.clientX-b.left+14,b.width-270)+'px';tip.style.top=Math.max(8,e.clientY-b.top-10)+'px'}
+let down=null;r.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
+r.domElement.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6)pick(e);down=null});
+r.domElement.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&!e.buttons)pick(e)});
+r.domElement.addEventListener('pointerleave',()=>{tip.style.display='none'});
+let pending=false;function draw(){if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;if(ctl.update())draw();r.render(scene,cam)})}}
+ctl.addEventListener('change',draw);
+const ro=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();if(!ro.fit){ro.fit=1;resetView()}draw()});
+ro.observe(stage);
+})();
+</script>
+</body>
+</html>
