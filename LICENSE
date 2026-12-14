@@ -20,7 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----
-This licence covers the firmware and tools. Two parts have their own licences:
-- cad/print/ (the printed case): CC BY-NC 4.0, see cad/print/LICENSE.txt.
-- tools/voice/sd/mp3/ (the spoken phrases): CC BY 4.0, credit in tools/voice/README-SD.txt.
