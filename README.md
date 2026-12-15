@@ -39,7 +39,7 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.4, in testing with a small group. It has found the Sun and driven a real mount through an
+Version 0.9.4 (the latest release; the source here is 0.9.5-dev), in testing with a small group. It has found the Sun and driven a real mount through an
 ASIAIR; the PC (ASCOM) and INDI routes have been tried against simulators and mount drivers, not yet from
 the finder on a real mount. Feedback: the form on the project page.
 
@@ -48,6 +48,7 @@ the finder on a real mount. Feedback: the form on the project page.
 - The printed case (`cad/print/`): CC BY-NC 4.0 ([cad/print/LICENSE.txt](cad/print/LICENSE.txt)).
 - The spoken phrases (`tools/voice/sd/mp3/`): Piper's "alba" voice, CC BY 4.0, credit in
   [tools/voice/README-SD.txt](tools/voice/README-SD.txt).
+- Parts by others built into the firmware and used by the 3D view: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Not made by or connected with ZWO, ASCOM, INDI or the N.I.N.A. project. The ASIAIR's Preview and Save
 can use a key from your own copy of the ASIAIR app, uploaded to the finder's page; no key is included here.
