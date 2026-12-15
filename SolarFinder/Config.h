@@ -9,7 +9,7 @@
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.4"  // the release number (tools/build_release.sh); 0.x until the first sale
+#define FW_VERSION "0.9.5-dev"  // the release number (tools/build_release.sh); 0.x until the first sale
 #define FW_BUILD FW_VERSION " (" __DATE__ " " __TIME__ ")"
 
 // ================= Boards =================
