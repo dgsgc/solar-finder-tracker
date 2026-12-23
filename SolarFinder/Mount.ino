@@ -15,6 +15,7 @@
 // by Alpaca discovery on both networks, unless an address is set.
 
 #include <WiFiUdp.h>
+#include <esp_wifi.h>
 #include "SunPos.h"
 #include "AlpacaParse.h"
 
@@ -30,6 +31,7 @@ struct AlpacaLink {
   double lat = 0, lon = 0;
   int eqSys = 1;               // 1 = of date (JNow), 2 = J2000
   bool canPulse = false, canSlew = false, canSolar = false, canPier = false;
+  bool canLunar = false;  // the Moon add-on: Lunar tracking offered
   double grRa = 0, grDec = 0;  // guide rates, deg/s
   // Holding with MoveAxis when guide pulses don't move the mount (decided by calibration's pulse check).
   bool canMoveAxis = false, moveAxis = false, holdKnown = false;
@@ -37,7 +39,18 @@ struct AlpacaLink {
   // side of pier that was checked on (the reversal can change with it).
   int plsSgnE = 1, plsSgnN = 1, holdPier = -2;
   double grRaW = 0;             // MoveAxis: the measured west speed, axis deg/s (east is grRa; they can differ)
+  // Alt-az mount (AlignmentMode 0, or set on the page): the picture turns against RA and Dec through the day,
+  // so the calibration is turned with the parallactic angle; MoveAxis then moves azimuth and altitude.
+  bool altaz = false;
 } al;
+
+// Mount type from the page: 0 ask the driver (AlignmentMode), 1 alt-az, 2 equatorial.
+static int mountType = -1;
+static int mountTypeSetting() {
+  if (mountType < 0) { prefs.begin("solarfinder", true); mountType = prefs.getInt("mounttype", 0); prefs.end(); }
+  return mountType;
+}
+bool pcAltaz() { return al.altaz && !airMode(); }
 
 // MoveAxis timed moves (PC mode): which way + goes, measured by calibration, and the move running now.
 static int axSgnE = 1, axSgnN = 1;
@@ -50,12 +63,15 @@ struct PcRun {
   bool slewing = false;
   uint32_t slewStart = 0, nextPoll = 0, settleUntil = 0;
   // Find
-  double sunRa = 0, sunDec = 0;
+  double bodyRa = 0, bodyDec = 0;  // where the Sun (or the night body asked for) should be
   int spiral = 0;
+  int expTries = 0;  // the Moon or a planet: frames spent turning the exposure down
   // Calibration test slews
   double ra0 = 0, dec0 = 0;
   float x0 = 0, y0 = 0, xN = 0, yN = 0, xE = 0, yE = 0;
   float mx0 = 0, my0 = 0;  // ASIAIR mode: where the Sun was before a test move
+  double fitX = 0, fitY = 0, fitTX = 0, fitTY = 0;  // alt-az MoveAxis: the move's picture direction (fit of x, y on t)
+  float vEx = 0, vEy = 0, vWx = 0, vWy = 0;          // ...east and west moves, px/s
   uint32_t moveStart = 0, moveMs = 0;  // ...when it started, and how long it ran
   double fitN = 0, fitT = 0, fitA = 0, fitTT = 0, fitTA = 0;  // ...and a straight-line fit of position against time
   int sgnN = 1, sgnE = 1;
@@ -121,15 +137,39 @@ constexpr int STA_FAST_TRIES = 3;
 constexpr uint32_t STA_RETRY_FAST_MS = 60000, STA_RETRY_SLOW_MS = 300000;
 static int staFails = 0;
 static void pcWifiJoin();
+// In range, but it turns the finder away (twice in one try): nearly always the wrong password.
+static volatile uint8_t staRefusals = 0;
+bool staRefused() { return staRefusals >= 2 && WiFi.status() != WL_CONNECTED; }
+bool staWaiting() { return pc.ssid[0] && WiFi.status() != WL_CONNECTED; }
+static void staWatch() {
+#ifndef SFT_SIM
+  static bool on = false;
+  if (on) return;
+  on = true;
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t i) {
+    const uint8_t r = i.wifi_sta_disconnected.reason;
+    if (r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_FAIL) { if (staRefusals < 200) staRefusals = staRefusals + 1; }
+    else if (r == WIFI_REASON_NO_AP_FOUND) staRefusals = 0;  // out of range: that's waiting, not refused
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+#endif
+}
 
 void pcWifiBegin() {
+  staRefusals = 0;
   staFails = 0;
   pcWifiJoin();
 }
 static void pcWifiJoin() {
   staResting = false; staRetryMs = 0;
-  if (!pc.ssid[0]) { WiFi.disconnect(); apOn(); return; }
+  if (!pc.ssid[0]) { staDrop(); apOn(); return; }
   WiFi.mode(apIsOn ? WIFI_AP_STA : WIFI_STA);
+  staDrop();  // still trying the last one: it would refuse the new details
+  staWatch();
+#ifndef SFT_SIM
+  // An IPv6 address of its own on this WiFi: phones and computers ask for one with sft.local, and with no answer waited
+  // about 5 s before using the ordinary address (22 Dec 2026).
+  WiFi.enableIPv6(true);
+#endif
   WiFi.setAutoReconnect(true);
   WiFi.begin(pc.ssid, pc.pass);
   staBeganMs = millis();
@@ -140,11 +180,10 @@ void pcWifiKeep() {
   apKeep();
   if (!pc.ssid[0]) return;
   const uint32_t now = millis();
-  if (WiFi.status() == WL_CONNECTED) { staResting = false; staFails = 0; return; }
+  if (WiFi.status() == WL_CONNECTED) { staResting = false; staFails = 0; staRefusals = 0; return; }
   if (!staResting) {
     if (now - staBeganMs < 20000) return;
-    WiFi.setAutoReconnect(false);
-    WiFi.disconnect(false);
+    staDrop();
     staResting = true; staRetryMs = now;
     if (++staFails == 1) logMsg("Can't join WiFi '%s': trying again every minute (not while a phone is on SolarFinder).", pc.ssid);
     else if (staFails == STA_FAST_TRIES) logMsg("Still can't join WiFi '%s': trying every 5 minutes now (saves heat). Save and join on the page tries at once.", pc.ssid);
@@ -154,6 +193,18 @@ void pcWifiKeep() {
   staRetryMs = now;
   if (WiFi.softAPgetStationNum() > 0) return;  // someone's on the setup page: leave SolarFinder alone
   pcWifiJoin();
+}
+// Stops trying to join for now (as between tries): a WiFi search can't start while it's joining.
+// WiFi.disconnect() does nothing unless it has joined, and while the radio is joining it refuses a search or a new
+// network ("sta is connecting, cannot set config"), so this stops it directly (found 22 Dec 2026).
+static void staDrop() {
+  WiFi.setAutoReconnect(false);
+  esp_wifi_disconnect();
+  delay(100);  // the radio lets go a moment later
+}
+void pcWifiPause() {
+  staDrop();
+  staResting = true; staRetryMs = millis();
 }
 void pcWifiForget() { pc.ssid[0] = 0; pc.pass[0] = 0; pcSave(); pcWifiBegin(); WiFi.mode(WIFI_AP); logMsg("WiFi to join cleared."); }
 
@@ -205,6 +256,7 @@ const char* pcStaText() {
   static char b[48];
   if (!pc.ssid[0]) return "not set";
   if (WiFi.status() == WL_CONNECTED) { snprintf(b, sizeof(b), "joined, %s", WiFi.localIP().toString().c_str()); return b; }
+  if (staRefused()) return "refused: check the password";
   return staResting ? (staFails >= STA_FAST_TRIES ? "can't find it, trying again every 5 minutes" : "can't find it, trying again every minute") : "not joined yet";
 }
 
@@ -319,7 +371,7 @@ static bool discover() {
 
 // Finds the server, connects to the mount and reads what PC mode needs. Blocks for up to a few seconds.
 bool pcOpen() {
-  if (airMode()) return airOpen();
+  if (airMode()) { al.altaz = false; return airOpen(); }  // alt-az through the ASIAIR: not yet
   al.open = false;
   al.err[0] = 0;
   if (indiMode()) {
@@ -363,10 +415,20 @@ bool pcOpen() {
   al.eqSys = getNum("equatorialsystem", &v) ? (int)v : 1;
   if (!getBool("canslewasync", &al.canSlew)) al.canSlew = false;
   if (!getBool("canpulseguide", &al.canPulse)) al.canPulse = false;
-  al.canSolar = alGet("trackingrates") && apArrayHas(alBuf, 2);
+  al.canSolar = al.canLunar = false;
+  if (alGet("trackingrates")) { al.canSolar = apArrayHas(alBuf, 2); al.canLunar = apArrayHas(alBuf, 1); }
   al.canPier = getNum("sideofpier", &v) && v >= 0;
   bool m0 = false, m1 = false;
   al.canMoveAxis = getBool("canmoveaxis?Axis=0", &m0) && m0 && getBool("canmoveaxis?Axis=1", &m1) && m1;
+  {
+    const int mt = mountTypeSetting();
+    double am = -1;
+    const bool asked = mt == 0 && getNum("alignmentmode", &am);  // 0 alt-az, 1 polar (fork on a wedge), 2 German
+    const bool was = al.altaz;
+    al.altaz = mt == 1 || (asked && am == 0);
+    if (al.altaz && !was)
+      logMsg("Alt-az mount (%s): the finder turns its calibration as the field rotates.", mt == 1 ? "set on the page" : "the driver says so");
+  }
   if (!al.holdKnown) {  // what the last calibration found, until this one checks again
     prefs.begin("solarfinder", true);
     const int h = prefs.getInt("pchold", 0);
@@ -399,9 +461,61 @@ static double utcNow() {
   return -1;
 }
 
+// ---------------- Alt-az: field rotation ----------------
+// The time for the field angle: asked of the driver every 10 minutes, counted on the finder's clock between.
+static double fieldUtc0 = -1;
+static uint32_t fieldUtcMs = 0;
+static double fieldUtc() {
+  if (fieldUtc0 < 0 || millis() - fieldUtcMs > 600000UL) {
+    const double u = utcNow();
+    if (u > 0) { fieldUtc0 = u; fieldUtcMs = millis(); }
+  }
+  return fieldUtc0 < 0 ? -1 : fieldUtc0 + (millis() - fieldUtcMs) / 1000.0;
+}
+
+// The parallactic angle (deg) at the Sun (or the Moon or planet) now, which the finder is pointed at; NAN without a time.
+static double fieldQ() {
+  const double u = fieldUtc();
+  if (u < 0) return NAN;
+  const SkyBodyPos s = skyBodyPosition(findBody, u, al.lat, al.lon, false);
+  return parallacticDeg(s.raHours, s.decDeg, u, al.lat, al.lon);
+}
+
+static void turnVec(float* x, float* y, float c, float s) {
+  const float nx = *x * c - *y * s, ny = *x * s + *y * c;
+  *x = nx; *y = ny;
+}
+
+// While holding on an alt-az mount: turn the calibration by the change in the field angle since it was last
+// turned. RA and Dec turn against the camera by the change in the parallactic angle, the same way round as the
+// picture if north-then-east goes round the picture the same way as x-then-y (else the other way). Guide pulses
+// (RA and Dec, which the driver turns into azimuth and altitude) turn with it; MoveAxis moves of the azimuth and
+// altitude axes don't (those are fixed against the camera).
+void pcFieldRotate() {
+  static uint32_t lastMs = 0, savedMs = 0;
+  static float sinceLog = 0;
+  if (!pcAltaz() || !cal.valid || isnan(calQ)) return;
+  if (lastMs && millis() - lastMs < 5000) return;
+  lastMs = millis();
+  const double q = fieldQ();
+  if (isnan(q)) return;
+  double dq = fmod(q - calQ + 540.0, 360.0) - 180.0;
+  if (fabs(dq) < 0.2) return;
+  const float det = cal.eX * cal.nY - cal.nX * cal.eY;
+  const float th = (det >= 0 ? 1 : -1) * dq * M_PI / 180, c = cosf(th), s = sinf(th);
+  turnVec(&cal.eX, &cal.eY, c, s);
+  turnVec(&cal.nX, &cal.nY, c, s);
+  if (!al.moveAxis) { turnVec(&cal.raX, &cal.raY, c, s); turnVec(&cal.decX, &cal.decY, c, s); }
+  calQ = q;
+  sinceLog += dq;
+  if (fabsf(sinceLog) >= 5) { logMsg("Field rotation: calibration turned %.0f deg (field angle now %.0f deg).", sinceLog, q); sinceLog = 0; }
+  if (!savedMs || millis() - savedMs > 120000UL) { savedMs = millis(); saveCalibration(); }
+}
+
 // The ZWO AM driver (6 Dec 2026) says -1 (unknown) at the home position and only gives a side once the
 // mount has slewed, so a driver that said -1 when connecting is asked again (until it answers or errors).
 static int pierSide() {
+  if (airMode()) return al.canPier ? airPier() : -1;
   double v;
   if (!al.canPier && pierAsked) return -1;
   if (!getNum("sideofpier", &v)) { pierAsked = true; al.canPier = false; return -1; }
@@ -455,6 +569,7 @@ void autoStartUpdate() {
   if (!autoStart) return;
   if (!pcMode() || !targetSet()) { autoStart = false; saveAutoStart(); logMsg("Start by itself turned off (no saved target, or ST-4)."); return; }
   if (mode != Mode::IDLE || tc.active || !camOk || autoSkip) return;
+  if (filtersOff) { strlcpy(autoNote, "Last used at night: fit both solar filters, then press Find the Sun.", sizeof(autoNote)); return; }
   const uint32_t now = millis();
   if (autoProbed && now - autoProbeAt < 20000) return;
   if (!autoProbed && now < 5000) return;  // let the WiFi come up first
@@ -540,7 +655,7 @@ static bool slewDone() {
           logMsg("Search point %d skipped: the mount didn't go there (below its horizon or altitude limit?).", pr.spiral);
           pr.spiral++;
           if (!findNext())
-            stopFinder("Sun not found within 20 deg. Check the mount is level and faces north, and its site and time.");
+            stopFinderf("%s not found within 20 deg. Check the mount is level and faces north, and its site and time.", bodyUc());
           return false;
         }
         stopFinder("Slew failed: the mount didn't go where it was sent. Is that below its horizon or altitude limit? "
@@ -600,7 +715,7 @@ static void followSave(uint32_t t) { followT = t; prefs.begin("solarfinder", fal
 void followLoad() { prefs.begin("solarfinder", true); followT = prefs.getUInt("followt", 0); prefs.end(); }
 void followClear() { if (followT) followSave(0); followSaved = false; }
 void followUpdate() {
-  if (!pcMode() || mode != Mode::CENTRING || centredCount < 2) return;
+  if (!pcMode() || mode != Mode::CENTRING || centredCount < 2 || findBody != SkyBody::SUN) return;  // the Sun only
   const uint32_t now = millis();
   if (followSaved && now - followSavedMs < FOLLOW_EVERY_MS) return;
   const double u = utcNow();
@@ -721,6 +836,12 @@ bool pcCentreSlew(float ex, float ey) {
   double ra, dec;
   if (!readPointing(&ra, &dec)) { logMsg("PC mode: %s", al.err); return false; }
   const double cd = max(0.05, cos(dec * M_PI / 180));
+  // A bad calibration can ask for a far longer slew than the Sun is away (22 Dec 2026: 14.6 deg for 6).
+  const double far = sqrt(eastAs * eastAs + northAs * northAs), away = sqrtf(ex * ex + ey * ey) * arcsecPerPx();
+  if (far > 3600 && far > 1.6 * away) {
+    logMsg("Not slewing %.1f deg: the Sun is only about %.1f deg away. The calibration is wrong: calibrate again.", far / 3600, away / 3600);
+    return false;
+  }
   if (!slewTo(ra + eastAs / 3600.0 / 15.0 / cd, dec + northAs / 3600.0)) { logMsg("PC mode slew failed: %s", al.err); return false; }
   pr.step = PcStep::CENTRE;
   logMsg("Error %.1f px: slewing %.1f' east, %.1f' north", sqrtf(ex * ex + ey * ey), eastAs / 60, northAs / 60);
@@ -739,6 +860,7 @@ void pcNudge(int dir, float arcmin) {
   else ra += (dir == 2 ? 1 : -1) * deg / 15.0 / cd;
   if (!slewTo(ra, dec)) { logMsg("Nudge: %s", al.err); return; }
   pr.slewing = false;  // not followed by the finder's own steps; the mount just moves
+  airOwnMove();
   logMsg("Nudged %.0f' %s", arcmin, dir == 0 ? "north" : dir == 1 ? "south" : dir == 2 ? "east" : "west");
 }
 
@@ -766,14 +888,21 @@ int pcSpiralIndex() { return pr.spiral; }
 // Slews to the next spiral position that is above the horizon. False when the spiral is used up.
 static bool findNext() {
   const double u = utcNow();
+  // The Moon moves about 0.5 deg an hour against the sky: search round where it is now.
+  if (findBody != SkyBody::SUN && u > 0) {
+    const SkyBodyPos b = skyBodyPosition(findBody, u, al.lat, al.lon, al.eqSys == 2);
+    pr.bodyRa = b.raHours;
+    pr.bodyDec = b.decDeg;
+  }
+  const float minAlt = findBody == SkyBody::SUN ? MIN_SUN_ALT_DEG : NIGHT_MIN_ALT_DEG;
   while (pr.spiral < pcSpiralTotal()) {
     int i, j;
     spiralOffset(pr.spiral, &i, &j);
-    const double dec = constrain(pr.sunDec + j * FIND_STEP_DEG, -89.0, 89.0);
-    const double ra = pr.sunRa + i * FIND_STEP_DEG / 15.0 / max(0.1, cos(dec * M_PI / 180));
+    const double dec = constrain(pr.bodyDec + j * FIND_STEP_DEG, -89.0, 89.0);
+    const double ra = pr.bodyRa + i * FIND_STEP_DEG / 15.0 / max(0.1, cos(dec * M_PI / 180));
     // Points near the horizon are left out (no Sun there, and the mount may refuse them: 11 Dec 2026).
-    if (pr.spiral && u > 0 && altitudeOf(wrapRa(ra), dec, u, al.lat, al.lon) < MIN_SUN_ALT_DEG) {
-      if (!pr.lowSaid) { logMsg("Search: leaving out points below %.0f deg (the horizon).", MIN_SUN_ALT_DEG); pr.lowSaid = true; }
+    if (pr.spiral && u > 0 && altitudeOf(wrapRa(ra), dec, u, al.lat, al.lon) < minAlt) {
+      if (!pr.lowSaid) { logMsg("Search: leaving out points below %.0f deg (the horizon).", minAlt); pr.lowSaid = true; }
       pr.spiral++;
       continue;
     }
@@ -788,7 +917,19 @@ static bool findNext() {
 }
 
 // Find: slew to where the sun should be, search if it isn't there, then calibrate or centre.
+// The mount link is open, or opens now.
+bool pcLinked() { return al.open || pcOpen(); }
+
+// The scope is on the other side of the mount from the saved calibration (a flip since then).
+bool pcSideChanged() {
+  if (!al.canPier || cal.pier < 0) return false;
+  const int p = pierSide();
+  return p >= 0 && p != cal.pier;
+}
+
+static void pcFindNight();  // below
 void pcFind() {
+  if (findBody != SkyBody::SUN) { pcFindNight(); return; }
   if (!pcOpen()) { stopFinder("Can't find the sun: PC mode not connected."); logMsg("  %s", al.err); return; }
   const double u = utcNow();
   if (u < 0) { stopFinder("Can't find the sun: no time from the PC (or open the web page on the phone)."); return; }
@@ -798,6 +939,19 @@ void pcFind() {
     snprintf(b, sizeof(b), "The sun is too low (%.1f deg). Check the mount's site and the PC's clock.", s.altDeg);
     stopFinder(b);
     return;
+  }
+  if (airMode() && al.canPier) {
+    // About to cross: a flip would come in the middle of calibrating (5 min or so). From the Sun, not the pointing.
+    double ra, dec, lst; int p; bool m;
+    if (airInfo(&ra, &dec, &p, &m, &lst) && lst >= 0) {
+      const double past = (fmod(lst - s.raHours + 36.0, 24.0) - 12.0) * 60.0;  // minutes
+      if (past > -8 && past < 1) {
+        char b[110];
+        snprintf(b, sizeof(b), "The Sun is about to cross the meridian: press Find the Sun again in %.0f minutes.", ceil(1 - past) + 1);
+        stopFinder(b);
+        return;
+      }
+    }
   }
   bool parked = false;
   if (airMode()) {
@@ -815,8 +969,8 @@ void pcFind() {
     }
   }
   pr = PcRun();
-  pr.sunRa = s.raHours;
-  pr.sunDec = s.decDeg;
+  pr.bodyRa = s.raHours;
+  pr.bodyDec = s.decDeg;
   pr.step = PcStep::FIND;
   mode = Mode::FINDING;
   logMsg("Slewing to the sun: RA %.3f h, Dec %.2f, altitude %.0f deg. Main scope filter on!", s.raHours, s.decDeg, s.altDeg);
@@ -824,24 +978,128 @@ void pcFind() {
                                          : "The mount refused to slew to the sun.");
 }
 
+// Find for a night body (the Moon add-on): the same slew and search, with the night rule first (SkyBody.h: night
+// moves on, the Sun 20 deg or more away, the body 10 deg or more up) and Lunar tracking where the mount has it
+// (without it, Sidereal: the corrections keep up with the Moon's 0.5 deg an hour).
+static void pcFindNight() {
+  const char* name = bodyThe();  // "the Moon", "Mars"
+  char b[160];
+  if (!pcOpen()) { snprintf(b, sizeof(b), "Can't find %s: PC mode not connected.", name); stopFinder(b); logMsg("  %s", al.err); return; }
+  const double u = utcNow();
+  if (u < 0) { snprintf(b, sizeof(b), "Can't find %s: no time from the PC (or open the web page on the phone).", name); stopFinder(b); return; }
+  const SkyBodyPos p = skyBodyPosition(findBody, u, al.lat, al.lon, al.eqSys == 2);
+  if (const char* why = nightRefusal(findBody, p, nightMoves, b, sizeof(b))) { stopFinder(why); return; }
+  findBodyDiamAs = p.diamArcsec;
+  if (airMode() && al.canPier) {  // about to cross the meridian: a flip would come in the middle of calibrating (as for the Sun)
+    double ra, dec, lst; int side; bool m;
+    if (airInfo(&ra, &dec, &side, &m, &lst) && lst >= 0) {
+      const double past = (fmod(lst - p.raHours + 36.0, 24.0) - 12.0) * 60.0;  // minutes
+      if (past > -8 && past < 1) {
+        snprintf(b, sizeof(b), "%s is about to cross the meridian: press Find again in %.0f minutes.", bodyTheUc(), ceil(1 - past) + 1);
+        stopFinder(b);
+        return;
+      }
+    }
+  }
+  const int rate = skyBodyAlpacaRate(findBody);
+  if (airMode()) {
+    airTrackSet(skyBodyAirRate(findBody));
+  } else {
+    bool parked = false;
+    if (getBool("atpark", &parked) && parked) {
+      logMsg("Unparking the mount");
+      if (!alpacaCall("PUT", "unpark", nullptr, 30000)) { stopFinder("Can't unpark the mount."); logMsg("  %s", al.err); return; }
+    }
+    if (!alPut("tracking", "Tracking=True")) logMsg("Couldn't turn tracking on: %s", al.err);
+    const bool can = rate == 1 ? al.canLunar : rate == 0;
+    if (can) {
+      double r;
+      if (pcPrevRate < 0) pcPrevRate = getNum("trackingrate", &r) && r != rate && r != 2 ? (int)r : 0;  // never back to Solar
+      char q[24];
+      snprintf(q, sizeof(q), "TrackingRate=%d", rate);
+      if (!alPut("trackingrate", q)) logMsg("Couldn't set the %s rate: %s", skyBodyAirRate(findBody), al.err);
+    } else {
+      logMsg("The mount has no %s rate: tracking at its own rate, the finder's corrections keep up.", skyBodyAirRate(findBody));
+    }
+  }
+  pr = PcRun();
+  pr.bodyRa = p.raHours;
+  pr.bodyDec = p.decDeg;
+  pr.step = PcStep::FIND;
+  mode = Mode::FINDING;
+  logMsg("Slewing to %s: RA %.3f h, Dec %.2f, altitude %.0f deg, %.0f%% lit, %.0f deg from the Sun. Finder's solar film off.",
+         name, p.raHours, p.decDeg, p.altDeg, p.illum * 100, p.sunSepDeg);
+  if (!findNext()) {
+    snprintf(b, sizeof(b), "The mount refused to slew to %s.", name);
+    stopFinder(b);
+  }
+}
+
+// The Sun's altitude now from the mount's site (PC modes), or 90 (taken as day) when the site or time isn't known.
+double sunAltNow() {
+  const double u = utcNow();
+  if (u < 0 || (al.lat == 0 && al.lon == 0)) return 90;
+  return sunPosition(u, al.lat, al.lon, false).altDeg;
+}
+
+// A planet: the known stars round it as pixel offsets from it, through the calibration's east and north vectors
+// (cal.eX/eY, nX/nY: pixels per arcsec of the mount moving east / north; a star east of the planet shows where the
+// planet would with the mount moved west). Every 5 s while finding or centring a planet.
+void planetStarsUpdate() {
+  static uint32_t last = 0;
+  if (!isPlanet(findBody) || mode == Mode::IDLE) return;
+  if (!cal.valid) { planetStarsN = 0; return; }
+  if (planetStarsN > 0 && millis() - last < 5000) return;
+  last = millis();
+  const double u = utcNow();
+  if (u < 0) return;
+  pcFieldRotate();  // alt-az: the calibration as it is now
+  const SkyBodyPos p = skyBodyPosition(findBody, u, al.lat, al.lon, al.eqSys == 2);
+  StarNear st[PLANET_STARS_MAX];
+  const double radius = hypot(frameW, frameH) * arcsecPerPx() / 3600.0;  // a whole frame from the planet, any way
+  const int n = starsNear(p.raHours, p.decDeg, radius, u, al.eqSys == 2, 4.5f, st, PLANET_STARS_MAX);
+  const float flip = cal.pier >= 0 && pierSide() >= 0 && cal.pier != pierSide() ? -1.0f : 1.0f;  // the other side of the pier
+  const double cd = cos(p.decDeg * M_PI / 180);
+  for (int i = 0; i < n; i++) {
+    const double de = (fmod(st[i].raHours - p.raHours + 36.0, 24.0) - 12.0) * 15 * 3600 * cd, dn = (st[i].decDeg - p.decDeg) * 3600;
+    planetStarOff[2 * i] = -flip * (float)(cal.eX * de + cal.nX * dn);
+    planetStarOff[2 * i + 1] = -flip * (float)(cal.eY * de + cal.nY * dn);
+  }
+  planetStarsN = n;
+}
+
+// A planet centred on the target: stop there with Sidereal tracking left on (nothing to put back), for the main
+// camera to capture. Planets aren't held: at about 1' a pixel they are a single pixel (see the plan).
+void planetCentred() {
+  pcPrevRate = -1;
+  if (airMode()) airTrackKeep();
+  stopFinderf("%s centred: start capturing. Tracking left at Sidereal.", bodyUc());
+}
+
 // ---------------- Calibration by test slews ----------------
 // One pass: note where the Sun is, slew 0.5 deg north, look, slew 0.5 deg east, look.
 static void calStart() {
   SunResult s = captureAndAnalyse(true);
-  if (!s.found) { stopFinder("Can't calibrate: no sun in view."); return; }
+  if (!s.found) { stopFinderf("Can't calibrate: no %s in view.", bodyLc()); return; }
   if (!readPointing(&pr.ra0, &pr.dec0)) { stopFinder("Can't calibrate: can't read where the mount points."); logMsg("  %s", al.err); return; }
   pr.x0 = s.x;
   pr.y0 = s.y;
   pr.sgnN = pr.sgnE = 1;
+  // Just past the meridian, a test slew east would cross back over it and could swing the mount to the other side.
+  if (airMode() && al.canPier) {
+    const float past = airPastMeridian();
+    if (past > -0.1f && past < CAL_SLEW_DEG * 2) pr.sgnE = -1;
+  }
   pr.step = PcStep::CAL_N;
   mode = Mode::CALIBRATING;
-  logMsg(pr.secondPass ? "Calibrating again from the middle of the view" : "Calibrating with test slews of %.1f deg (north, then east)", CAL_SLEW_DEG);
+  logMsg(pr.secondPass ? "Calibrating again from the middle of the view" : "Calibrating with test slews of %.1f deg (north, then %s)", CAL_SLEW_DEG, pr.sgnE > 0 ? "east" : "west");
   if (!slewTo(pr.ra0, pr.dec0 + CAL_SLEW_DEG)) { stopFinder("Calibration slew refused."); logMsg("  %s", al.err); }
 }
 
 void pcBeginCal(bool thenCentre) {
   if (!al.open && !pcOpen()) { stopFinder("Can't calibrate: PC mode not connected."); logMsg("  %s", al.err); return; }
   pr.thenCentre = thenCentre;
+  if (thenCentre) mcNewRun();  // after a meridian flip the main camera's middle is somewhere else in the finder
   pr.secondPass = pr.movesDone = false;
   calStart();
 }
@@ -870,6 +1128,7 @@ static void calSetRates() {
 }
 
 static void pcCalDone() {
+  calHalf = false;
   saveCalibration();
   pr.step = PcStep::NONE;
   pr.lastPierCheck = millis();
@@ -881,7 +1140,7 @@ static void pcCalDone() {
 
 // A slew that puts the Sun on the target (or the middle), as part of calibrating.
 static void calCentre(float x, float y) {
-  if (!pcCentreSlew(targetX() - x, targetY() - y)) { stopFinder("Calibration: couldn't slew the Sun to the middle."); return; }
+  if (!pcCentreSlew(targetX() - x, targetY() - y)) { stopFinderf("Calibration: couldn't slew the %s to the middle.", bodyUc()); return; }
   pr.step = PcStep::CAL_CENTRE;
 }
 
@@ -893,25 +1152,32 @@ static void pcCalVectors(float xE, float yE) {
   const float nLen = sqrtf(nX * nX + nY * nY) * as, eLen = sqrtf(eX * eX + eY * eY) * as;  // px per test slew
   const float expect = as / arcsecPerPx();
   if (nLen < expect * 0.3f || eLen < expect * 0.3f) {
-    logMsg("Test slews moved the sun %.1f px (N) and %.1f px (E); expected %.1f px", nLen, eLen, expect);
-    stopFinder("Calibration failed: the sun hardly moved. Is the finder on the scope, and the mount moving?");
+    logMsg("Test slews moved %s %.1f px (N) and %.1f px (E); expected %.1f px", bodyThe(), nLen, eLen, expect);
+    stopFinderf("Calibration failed: %s hardly moved. Is the finder on the scope, and the mount moving?", bodyThe());
     return;
   }
+  const bool edge = nearEdge(pr.x0, pr.y0) || nearEdge(pr.xN, pr.yN) || nearEdge(xE, yE);
   const float cosA = (nX * eX + nY * eY) / (nLen / as) / (eLen / as);
   const float angle = acosf(constrain(fabsf(cosA), 0.0f, 1.0f)) * 180.0f / (float)M_PI;
-  logMsg("Test slews moved the sun %.1f px (N) and %.1f px (E), axes %.0f deg apart; expected %.1f px", nLen, eLen, angle, expect);
-  if (angle < 45) { stopFinder("Calibration failed: north and east moved the sun the same way."); return; }
+  logMsg("Test slews moved %s %.1f px (N) and %.1f px (E), axes %.0f deg apart; expected %.1f px", bodyThe(), nLen, eLen, angle, expect);
+  if (angle < 45) { stopFinderf("Calibration failed: north and east moved %s the same way.", bodyThe()); return; }
   cal = Calibration();
   cal.frameW = frameW;
   cal.drive = pc.drive;
   cal.eX = eX; cal.eY = eY; cal.nX = nX; cal.nY = nY;
+  if (edge && !pr.secondPass) {  // measured short at the edge: keep the directions, take the scale from the lens
+    const float kE = expect / eLen, kN = expect / nLen;
+    cal.eX *= kE; cal.eY *= kE; cal.nX *= kN; cal.nY *= kN;
+  }
   calSetRates();
+  calQ = pcAltaz() ? fieldQ() : NAN;
+  if (pcAltaz() && isnan(calQ)) { stopFinder("Calibration failed: no time from the mount (or the phone) for the field rotation."); return; }
   cal.pier = (int8_t)pierSide();
   cal.valid = true;
-  const bool edge = nearEdge(pr.x0, pr.y0) || nearEdge(pr.xN, pr.yN) || nearEdge(xE, yE);
+  calHalf = true;  // until the moves are measured: a run that stops here calibrates again next time
   pr.recalAfterCentre = edge && !pr.secondPass;
   if (pr.recalAfterCentre) {
-    logMsg("The Sun was near the edge of the view: centring it, then calibrating again.");
+    logMsg("The %s was near the edge of the view: centring it, then calibrating again.", bodyUc());
     pr.secondPass = true;
     calCentre(xE, yE);
     return;
@@ -931,6 +1197,7 @@ static void testMove(int dir, float x, float y) {
   pr.moveStart = millis();
   pr.moveMs = AIR_CAL_MOVE_MAX_MS;
   pr.fitN = pr.fitT = pr.fitA = pr.fitTT = pr.fitTA = 0;
+  pr.fitX = pr.fitY = pr.fitTX = pr.fitTY = 0;
   pr.step = dir == 0 ? PcStep::CAL_MOVE_N : dir == 3 ? PcStep::CAL_MOVE_W : PcStep::CAL_MOVE_E;
   pr.testing = true;
   pr.slewing = false;
@@ -942,7 +1209,7 @@ static void testMove(int dir, float x, float y) {
 static void useMoveAxis(const char* why, float x, float y) {
   if (!al.canMoveAxis) {
     cal.valid = false;  // it can't hold with this calibration
-    stopFinder("This mount's driver can't guide (no guide pulses or MoveAxis): the finder can't hold the Sun.");
+    stopFinderf("This mount's driver can't guide (no guide pulses or MoveAxis): the finder can't hold the %s.", bodyUc());
     return;
   }
   logMsg("%s: holding with MoveAxis (timed moves) instead.", why);
@@ -1014,6 +1281,8 @@ void pcUpdate() {
       const bool north = pr.step == PcStep::CAL_MOVE_N || (pulse && pr.chkDir == 0);
       const float a = alongPx(m.x - pr.mx0, m.y - pr.my0, north ? cal.nX : cal.eX, north ? cal.nY : cal.eY);
       pr.fitN++; pr.fitT += t; pr.fitA += a; pr.fitTT += t * t; pr.fitTA += t * a;
+      const float dx = m.x - pr.mx0, dy = m.y - pr.my0;
+      pr.fitX += dx; pr.fitY += dy; pr.fitTX += t * dx; pr.fitTY += t * dy;
     }
     bool far = hypotf(m.x - pr.mx0, m.y - pr.my0) >= AIR_CAL_MOVE_PX;
     if (pulse) {  // judged on the fit, not one frame: in bad seeing a single frame can jump a pixel
@@ -1031,8 +1300,14 @@ void pcUpdate() {
   const SunResult s = captureAndAnalyse(true);
   switch (pr.step) {
     case PcStep::FIND:
+      if (nightExposing()) {  // the Moon or a planet: get the exposure right here before moving on
+        if (!s.found && nightExposeMore()) return;
+        if (s.found && s.peak >= 250 && (cfg.aec > 1 || cfg.gain > 0) && pr.expTries++ < 60) return;  // autoExposure() is turning it down
+        pr.expTries = 0;
+        if (s.found) logMsg("Exposure for %s: %d, gain %d (brightest %u).", bodyThe(), cfg.aec, cfg.gain, s.peak);
+      }
       if (s.found) {
-        logMsg("Sun found%s.", pr.spiral ? " by the search" : "");
+        logMsg("%s found%s.", skyBodyName(findBody), pr.spiral ? " by the search" : "");  // "Sun found." as before
         pr.step = PcStep::NONE;
         if (calUsable() && (cal.pier < 0 || cal.pier == pierSide())) beginCentring();
         else pcBeginCal(true);
@@ -1040,17 +1315,17 @@ void pcUpdate() {
       }
       pr.spiral++;
       if (!findNext())
-        stopFinder("Sun not found within 20 deg. Check the mount is level and faces north, and its site and time.");
+        stopFinderf("%s not found within 20 deg. Check the mount is level and faces north, and its site and time.", bodyUc());
       return;
     case PcStep::CAL_N:
       if (!s.found) {
         if (pr.sgnN > 0) {
-          logMsg("Lost the sun on the test slew: trying south instead");
+          logMsg("Lost %s on the test slew: trying south instead", bodyThe());
           pr.sgnN = -1;
           if (!slewTo(pr.ra0, pr.dec0 - CAL_SLEW_DEG)) stopFinder("Calibration slew refused.");
           return;
         }
-        stopFinder("Calibration failed: the sun left the view on both test slews.");
+        stopFinderf("Calibration failed: %s left the view on both test slews.", bodyThe());
         return;
       }
       pr.xN = s.x;
@@ -1060,26 +1335,26 @@ void pcUpdate() {
       return;
     case PcStep::CAL_E:
       if (!s.found) {
-        if (pr.sgnE > 0) {
-          logMsg("Lost the sun on the test slew: trying west instead");
+        if (pr.sgnE > 0) {  // (just past the meridian it was west already)
+          logMsg("Lost %s on the test slew: trying west instead", bodyThe());
           pr.sgnE = -1;
           calSlewE();
           return;
         }
-        stopFinder("Calibration failed: the sun left the view on both test slews.");
+        stopFinderf("Calibration failed: %s left the view on both test slews.", bodyThe());
         return;
       }
       pcCalVectors(s.x, s.y);
       return;
     case PcStep::CAL_CENTRE:
-      if (!s.found) { stopFinder("Calibration failed: lost the sun moving it to the middle."); return; }
+      if (!s.found) { stopFinderf("Calibration failed: lost %s moving it to the middle.", bodyThe()); return; }
       if (pr.recalAfterCentre) { pr.recalAfterCentre = false; calStart(); return; }
       if (airMode() || (al.holdKnown && al.moveAxis)) testMove(2, s.x, s.y);  // ASIAIR, or MoveAxis already chosen this connection
       else if (al.holdKnown && al.holdPier == cal.pier) { pr.movesDone = true; pcCalDone(); }  // pulses checked on this side
       else pulseCheck(s.x, s.y, 2);
       return;
     case PcStep::CAL_PULSE: {
-      if (!s.found) { stopFinder("Calibration failed: the sun left the view checking guide pulses."); return; }
+      if (!s.found) { stopFinderf("Calibration failed: %s left the view checking guide pulses.", bodyThe()); return; }
       const bool north = pr.chkDir == 0;
       float moved = alongPx(s.x - pr.mx0, s.y - pr.my0, north ? cal.nX : cal.eX, north ? cal.nY : cal.eY);  // arcsec
       const float secs = pr.moveMs / 1000.0f;
@@ -1104,7 +1379,7 @@ void pcUpdate() {
       if (north) { useMoveAxis("Guide pulses north don't move this mount", s.x, s.y); return; }
       if (!al.canMoveAxis) {
         cal.valid = false;  // it can't hold with this calibration
-        stopFinder("Guide pulses don't move this mount, and its driver can't MoveAxis: the finder can't hold the Sun.");
+        stopFinderf("Guide pulses don't move this mount, and its driver can't MoveAxis: the finder can't hold the %s.", bodyUc());
         return;
       }
       logMsg("Guide pulses don't move this mount: holding with MoveAxis (timed moves) instead.");
@@ -1115,8 +1390,34 @@ void pcUpdate() {
     case PcStep::CAL_MOVE_E:
     case PcStep::CAL_MOVE_W:
     case PcStep::CAL_MOVE_N: {
-      if (!s.found) { stopFinder("Calibration failed: the sun left the view on a test move."); return; }
+      if (!s.found) { stopFinderf("Calibration failed: %s left the view on a test move.", bodyThe()); return; }
       const bool north = pr.step == PcStep::CAL_MOVE_N, west = pr.step == PcStep::CAL_MOVE_W;
+      if (pcAltaz()) {  // MoveAxis on alt-az: azimuth and altitude, each a fixed direction in the picture
+        const float secs = pr.moveMs / 1000.0f;
+        const double den = pr.fitN * pr.fitTT - pr.fitT * pr.fitT;
+        float vx = (s.x - pr.mx0) / secs, vy = (s.y - pr.my0) / secs;
+        if (pr.fitN >= 8 && den > 0) {
+          vx = (pr.fitN * pr.fitTX - pr.fitT * pr.fitX) / den;
+          vy = (pr.fitN * pr.fitTY - pr.fitT * pr.fitY) / den;
+        }
+        const float sp = hypotf(vx, vy) * arcsecPerPx();
+        logMsg("Test move of the %s axis (%s): %.1f\"/s, at %.0f deg in the picture", north ? "altitude" : "azimuth",
+               north ? "up" : west ? "one way" : "the other way", sp, atan2f(vy, vx) * 180 / M_PI);
+        if (sp < 1.0f) { stopFinder("Calibration failed: the mount hardly moved on MoveAxis."); return; }
+        if (!north && !west) { pr.vEx = vx; pr.vEy = vy; testMove(3, s.x, s.y); return; }
+        if (west) { pr.vWx = vx; pr.vWy = vy; testMove(0, s.x, s.y); return; }
+        // "RA+" and "DEC+" are the azimuth and altitude moves now: centring solves the error along these two.
+        cal.raX = pr.vWx; cal.raY = pr.vWy;
+        cal.raMinusRate = hypotf(pr.vEx, pr.vEy);
+        cal.decX = vx; cal.decY = vy;
+        cal.decMinusRate = hypotf(vx, vy);
+        const float c = (pr.vWx * vx + pr.vWy * vy) / max(1e-6f, hypotf(pr.vWx, pr.vWy) * hypotf(vx, vy));
+        if (fabsf(c) > 0.7f) { cal.valid = false; stopFinder("Calibration failed: the azimuth and altitude moves went the same way."); return; }
+        saveHold();
+        pr.movesDone = true;
+        pcCalDone();
+        return;
+      }
       float moved = north ? alongPx(s.x - pr.mx0, s.y - pr.my0, cal.nX, cal.nY)
                           : alongPx(s.x - pr.mx0, s.y - pr.my0, cal.eX, cal.eY);
       const float secs = pr.moveMs / 1000.0f;
@@ -1237,6 +1538,8 @@ void pcStatusJson(String& out) {
   out += ",\"relocPct\":"; out += airRelocatePct();
   out += ",\"search\":";
   out += mode == Mode::FINDING ? pr.spiral : -1;
+  out += ",\"mountType\":"; out += mountTypeSetting();
+  out += ",\"altaz\":"; out += pcAltaz() ? "true" : "false";
   out += "}";
 }
 
@@ -1249,6 +1552,12 @@ bool pcHandleSet() {
   if (server.hasArg("ahost")) { strlcpy(pc.host, server.arg("ahost").c_str(), sizeof(pc.host)); any = true; al.open = false; }
   if (server.hasArg("aport")) { pc.port = constrain(server.arg("aport").toInt(), 1, 65535); any = true; al.open = false; }
   if (server.hasArg("adev"))  { pc.dev = constrain(server.arg("adev").toInt(), -1, 99); any = true; al.open = false; }
+  if (server.hasArg("mounttype")) {  // kept on its own, so the PC settings' saved size doesn't change
+    mountType = constrain(server.arg("mounttype").toInt(), 0, 2);
+    prefs.begin("solarfinder", false); prefs.putInt("mounttype", mountType); prefs.end();
+    al.open = false;
+    if (mode != Mode::IDLE && mode != Mode::ERROR) stopFinder("Stopped: mount settings changed.");
+  }
   if (any) {
     al.err[0] = 0;  // the last error was for the old settings
     if (mode != Mode::IDLE && mode != Mode::ERROR) stopFinder("Stopped: mount settings changed.");

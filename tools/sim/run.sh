@@ -16,7 +16,8 @@ CLI="${ARDUINO_CLI:-/Applications/Arduino IDE.app/Contents/Resources/app/lib/bac
 # Panel.ino and Tft.ino; sim_main.cpp stands in for them.
 awk '/^#line 1 ".*Panel.ino"/{skip=1} /^#line 1 ".*Tft.ino"/{skip=0} !skip' "$OUT/merged.cpp" > "$OUT/merged_sketch.cpp"
 
-c++ -std=c++17 -O2 -w -DSFT_SIM -include sys/wait.h -include unistd.h \
+# NIGHT_TEST=0: leaves out the camera register commands (NightBench.ino). The Moon runs either way; the scenarios set planetsReady.
+c++ -std=c++17 -O2 -w -DSFT_SIM -DNIGHT_TEST=0 -include sys/wait.h -include unistd.h \
   -I "$HERE/stubs" -I "$SKETCH" -I "$OUT" \
-  "$HERE/sim_main.cpp" "$SKETCH/SunDetect.cpp" "$SKETCH/MainView.cpp" -lz -o "$OUT/sim"
+  "$HERE/sim_main.cpp" "$SKETCH/SunDetect.cpp" "$SKETCH/MainView.cpp" "$SKETCH/MoonLimb.cpp" "$SKETCH/PointFind.cpp" -lz -o "$OUT/sim"
 "$OUT/sim" "$@"

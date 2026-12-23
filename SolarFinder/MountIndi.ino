@@ -149,7 +149,7 @@ static void restoreSlewRate() {
 bool indiOpen() {
   al.err[0] = 0;
   if (!pc.host[0]) {
-    snprintf(al.err, sizeof(al.err), "Type the rig's address (or name, e.g. stellarmate.local) under Mount, Network");
+    snprintf(al.err, sizeof(al.err), "Type the rig's address (or name, e.g. stellarmate.local) under Settings, Mount and WiFi");
     return false;
   }
   char host[40];
@@ -238,7 +238,10 @@ bool indiCall(const char* method, const char* what, const char* params, uint32_t
     if (!strcmp(what, "equatorialsystem")) return inReplyNum(!strcmp(inCoord, "EQUATORIAL_EOD_COORD") ? 1 : 2);
     if (!strcmp(what, "canslewasync")) return inReplyBool(ihas(inCoord));
     if (!strcmp(what, "canpulseguide")) return inReplyBool(ihas("TELESCOPE_TIMED_GUIDE_NS") && ihas("TELESCOPE_TIMED_GUIDE_WE"));
-    if (!strcmp(what, "trackingrates")) return inReply(!isnan(iv("TELESCOPE_TRACK_MODE.TRACK_SOLAR")) ? "[0,2]" : "[0]");
+    if (!strcmp(what, "trackingrates")) {
+      const bool sol = !isnan(iv("TELESCOPE_TRACK_MODE.TRACK_SOLAR")), lun = !isnan(iv("TELESCOPE_TRACK_MODE.TRACK_LUNAR"));
+      return inReply(sol && lun ? "[0,1,2]" : sol ? "[0,2]" : lun ? "[0,1]" : "[0]");
+    }
     if (!strcmp(what, "sideofpier")) {
       if (!ihas("TELESCOPE_PIER_SIDE")) return inFail(what, "the mount has no TELESCOPE_PIER_SIDE");
       return inReplyNum(iv("TELESCOPE_PIER_SIDE.PIER_WEST", 0) > 0.5 ? 1 : iv("TELESCOPE_PIER_SIDE.PIER_EAST", 0) > 0.5 ? 0 : -1);

@@ -34,7 +34,8 @@ mkdir -p "$OUT"
 rm -f "$OUT"/sft-*.bin
 BOOT_APP0="$(ls ~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin | tail -1)"
 o="$WORK/out"; p="$OUT/sft-$VER-esp32s3"
-map="-ffile-prefix-map=$HOME=~ -ffile-prefix-map=$WORK=."   # keep this computer's folder names out of the image
+# NIGHT_TEST=0: the Moon and planets stay out of the release until they are proven (Config.h).
+map="-DNIGHT_TEST=0 -ffile-prefix-map=$HOME=~ -ffile-prefix-map=$WORK=."   # keep this computer's folder names out of the image
 "$CLI" compile --clean --fqbn "$FQBN" --libraries lib --output-dir "$o" \
   --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" "$WORK/SolarFinder" >/dev/null
 if grep -qaF -- "$HOME" "$o/SolarFinder.ino.bin"; then echo "The image still has a home folder path: no release"; exit 1; fi

@@ -143,7 +143,7 @@ bool shootStart() {
   IPAddress ip = airIp();
   uint16_t port = AIR_CMD_PORT;
   airCmdRoute(&ip, &port);  // through Astro Rig Monitor's relay when the mount link uses it
-  if (!shC.connect(ip, port, 3000) && !shC.connect(ip, port, 3000)) {
+  if (!runAside([&] { return shC.connect(ip, port, 3000) || shC.connect(ip, port, 3000); })) {
     shFail("the ASIAIR's command port (%s:%u) didn't answer", ip.toString().c_str(), port);
     shSt = ShSt::OFF;
     return false;

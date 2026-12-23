@@ -5,12 +5,17 @@
 // for Autorun. Reading one takes well under a second and doesn't hold up the ASIAIR app (tried 9 Dec 2026, see
 // tools/thumb-spike/README.md); reading the sub itself on port 4800 did.
 //
+// The thumbnail only says a sub was saved, and stands in if the sub can't be read: its stretch hides how bright the
+// picture is. What's measured is a small picture made from about 80 rows of the sub itself (FitsRows.h; about 1 MB,
+// 1 s, 22 Dec 2026), on the same share.
+//
 // A background task looks for a newer thumbnail every few seconds while the check wants one. Only thumbnails
 // that weren't there at an earlier look count, and each comes with the time of that look (askMs), so the check
 // can tell a sub saved after the finder held at a place from one saved before.
 
 #ifndef SFT_SIM
 #include "SmbMini.h"
+#include "FitsRows.h"
 #endif
 
 constexpr uint32_t TH_POLL_MS = 3000;
@@ -18,7 +23,8 @@ constexpr int TH_MAX_W = 400, TH_MAX_H = 300;  // bigger than any ASIAIR thumbna
 
 static volatile bool thWant = false;        // the check wants thumbnails
 static IPAddress thIp;
-static uint8_t* thGray = nullptr;           // the newest thumbnail, grey, for the check (under thMux)
+static uint16_t* thPic = nullptr;           // the newest sub, small, for the check (under thMux)
+static bool thRaw = false;                  // ...from its real pixel values (else the thumbnail)
 static int thW = 0, thH = 0;
 static uint32_t thAskMs = 0;
 static volatile bool thNew = false;
@@ -39,7 +45,9 @@ bool simThumbNewest(uint64_t* mtime, char* name, size_t n);
 bool simThumbRead(uint8_t* gray, int* w, int* h);
 bool thumbsAvailable() { return true; }
 static bool thList(uint64_t* mtime, char* path, size_t n) { return simThumbNewest(mtime, path, n); }
+bool simThumbRows(uint16_t* out);
 static bool thRead(const char*, uint8_t* gray, int* w, int* h) { return simThumbRead(gray, w, h); }
+static bool thRows(const char*, uint16_t* out, int, int) { return simThumbRows(out); }
 static void thClose() {}
 #else
 struct ThWifiIo : SmbIo {
@@ -130,10 +138,25 @@ static bool thRead(const char* path, uint8_t* gray, int* w, int* h) {
   for (int i = 0; i < *w * *h; i++) gray[i] = (thRgb[i * 3] * 77 + thRgb[i * 3 + 1] * 150 + thRgb[i * 3 + 2] * 29) >> 8;
   return true;
 }
+
+// The same picture from the sub's own pixels (the .fit beside the thumbnail). Tried again once: the ASIAIR may
+// still be writing it.
+static bool thRows(const char* thumb, uint16_t* out, int w, int h) {
+  char path[200]; strlcpy(path, thumb, sizeof path);
+  char* e = strstr(path, "_thn.jpg");
+  if (!e) return false;
+  strcpy(e, ".fit");
+  for (int k = 0; k < 2; k++) {
+    if (k) { delay(700); if (!thEnsureOpen()) return false; }
+    if (fitsRows(*thSmb, path, out, w, h, thJpg, TH_JPG)) return true;
+    if (thSmb->err()[0]) thClose();
+  }
+  return false;
+}
 #endif
 
 // One look: is there a thumbnail newer than the last one? If so, read it and hand it to the check.
-static void thStep(uint8_t* work) {
+static void thStep(uint8_t* work, uint16_t* pic) {
   const uint32_t t0 = millis();
   uint64_t mt = 0; char path[200];
   if (!thList(&mt, path, sizeof path)) return;
@@ -142,11 +165,13 @@ static void thStep(uint8_t* work) {
   if (!path[0] || mt <= thBase) { thBaseAt = t0; return; }
   int w = 0, h = 0;
   if (!thRead(path, work, &w, &h)) return;
+  const bool raw = thRows(path, pic, w, h);
+  if (!raw) for (int i = 0; i < w * h; i++) pic[i] = (uint16_t)work[i] << 8;
   const uint32_t ask = thBaseAt;  // it wasn't there at the last look
   thBase = mt; thBaseAt = t0;
   if (thMux) xSemaphoreTake(thMux, portMAX_DELAY);
-  memcpy(thGray, work, (size_t)w * h);
-  thW = w; thH = h; thAskMs = ask; thNew = true;
+  memcpy(thPic, pic, (size_t)w * h * 2);
+  thRaw = raw; thW = w; thH = h; thAskMs = ask; thNew = true;
   const char* s = strrchr(path, '\\');
   strlcpy(thName, s ? s + 1 : path, sizeof thName);
   if (thMux) xSemaphoreGive(thMux);
@@ -155,6 +180,7 @@ static void thStep(uint8_t* work) {
 #ifndef SFT_SIM
 static void thTask(void*) {
   uint8_t* work = (uint8_t*)heap_caps_malloc(TH_MAX_W * TH_MAX_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint16_t* pic = (uint16_t*)heap_caps_malloc(TH_MAX_W * TH_MAX_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   for (;;) {
     if (!thWant) {
       if (thWasWanted) { thClose(); thWasWanted = false; }
@@ -164,24 +190,24 @@ static void thTask(void*) {
     if (!thWasWanted) { thWasWanted = true; thHaveBase = false; thLastPoll = 0; }
     if (thLastPoll && millis() - thLastPoll < TH_POLL_MS) { delay(100); continue; }
     thLastPoll = millis();
-    if (work) thStep(work);
+    if (work && pic) thStep(work, pic);
   }
 }
 #endif
 
 static bool thInit() {
-  if (thGray) return true;
+  if (thPic) return true;
   if (!thumbsAvailable()) return false;
 #ifdef SFT_SIM
-  thGray = (uint8_t*)malloc(TH_MAX_W * TH_MAX_H);
-  return thGray != nullptr;
+  thPic = (uint16_t*)malloc(TH_MAX_W * TH_MAX_H * 2);
+  return thPic != nullptr;
 #else
   const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-  thGray = (uint8_t*)heap_caps_malloc(TH_MAX_W * TH_MAX_H, caps);
+  thPic = (uint16_t*)heap_caps_malloc(TH_MAX_W * TH_MAX_H * 2, caps);
   thBuf = (uint8_t*)heap_caps_malloc(TH_BUF, caps);
   thJpg = (uint8_t*)heap_caps_malloc(TH_JPG, caps);
   thRgb = (uint8_t*)heap_caps_malloc(TH_MAX_W * TH_MAX_H * 3, caps);
-  if (!thGray || !thBuf || !thJpg || !thRgb) { strlcpy(thErr, "Out of memory for the ASIAIR's thumbnails", sizeof thErr); return false; }
+  if (!thPic || !thBuf || !thJpg || !thRgb) { strlcpy(thErr, "Out of memory for the ASIAIR's thumbnails", sizeof thErr); return false; }
   thSmb = new SmbMini(thIo, thBuf, TH_BUF);
   thMux = xSemaphoreCreateMutex();
   xTaskCreatePinnedToCore(thTask, "thumbs", 12288, nullptr, 1, nullptr, 0);
@@ -200,18 +226,19 @@ void thumbWatch(bool on, IPAddress ip) {
   if (!thLastPoll || millis() - thLastPoll >= TH_POLL_MS) {
     thLastPoll = millis();
     static uint8_t work[TH_MAX_W * TH_MAX_H];
-    thStep(work);
+    static uint16_t pic[TH_MAX_W * TH_MAX_H];
+    thStep(work, pic);
   }
 #endif
 }
 
-// A new thumbnail, if one has come: copied into the grid (as 16-bit levels). askMs: see above.
-bool thumbTake(MainGrid& g, int* w, int* h, uint32_t* askMs) {
+// A new sub, if one has come: copied into the grid (16-bit levels). raw: real pixel values. askMs: see above.
+bool thumbTake(MainGrid& g, int* w, int* h, uint32_t* askMs, bool* raw) {
   if (!thNew) return false;
   if (thMux) xSemaphoreTake(thMux, portMAX_DELAY);
   bool ok = g.begin(thW, thH);
-  if (ok) for (int i = 0; i < thW * thH; i++) g.add((uint16_t)thGray[i] << 8);
-  *w = thW; *h = thH; *askMs = thAskMs;
+  if (ok) for (int i = 0; i < thW * thH; i++) g.add(thPic[i]);
+  *w = thW; *h = thH; *askMs = thAskMs; *raw = thRaw;
   thNew = false;
   if (thMux) xSemaphoreGive(thMux);
   return ok;

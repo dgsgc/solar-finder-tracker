@@ -21,6 +21,8 @@ static String wsResult = "{\"busy\":false,\"items\":[],\"err\":\"\"}";
 
 static void wifiScanStart() {
   if (wsRun) return;
+  // Still trying to join the saved WiFi: let go first, or the search is refused (seen outdoors, 22 Dec 2026).
+  if (pc.ssid[0] && WiFi.status() != WL_CONNECTED) pcWifiPause();
   if (!(WiFi.getMode() & WIFI_STA)) WiFi.mode(WIFI_AP_STA);  // scanning needs the station side; the finder's own WiFi stays up
   if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED) {
     wsResult = "{\"busy\":false,\"items\":[],\"err\":\"The scan didn't start (the finder may be busy joining a network). Try again in a few seconds.\"}";
@@ -72,7 +74,7 @@ static void wifiScanCheck() {
 // table; both ports of a host go together, so they share its ARP entry): about 20 s for both ports. A "find
 // my mount" search also sends Alpaca discovery (ASCOM Remote on a PC) on both networks and listens meanwhile;
 // with no second network joined it only does that (a PC on the finder's own hotspot).
-constexpr int      AS_SLOTS = 10;
+constexpr int      AS_SLOTS = 7;    // of the board's 16 sockets: with more, the page was turned away during a search
 constexpr uint32_t AS_WAIT_MS = 400;  // a LAN host answers well within this; no answer = nothing there
 constexpr uint32_t AS_DISCOVERY_MS = 1500;
 constexpr uint32_t AS_PROBE_MS = 2500;  // an open port must then answer like an ASIAIR or INDI server within this
@@ -320,12 +322,13 @@ static void airRelocateDone() {
     logMsg("Found the ASIAIR at a new address, %s: saved.", b);
     if (findPressedMs && millis() - findPressedMs < 90000 && mode == Mode::IDLE) {
       logMsg("Carrying on with Find.");
+      nextBody = askedBody;  // the Moon if that was asked for, never the Sun instead
       startFinder();
     }
   } else if (as.nFound == 0) {
     snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and no ASIAIR found on this WiFi. Is it switched on, and on this WiFi?", rl.oldHost);
   } else if (as.nFound > 1) {
-    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and more than one ASIAIR is on this WiFi: pick yours with Find the ASIAIR under Mount", rl.oldHost);
+    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and more than one ASIAIR is on this WiFi: pick yours under Settings, Mount and WiFi", rl.oldHost);
   }
 }
 

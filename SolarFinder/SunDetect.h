@@ -16,8 +16,13 @@ struct SunResult {
   int area = 0;
   uint8_t bg = 0, peak = 0, thr = 0;
   const char* reason = "";  // why it was rejected (when !found)
+  // Something in front of the disc (branches, a wire, a cloud's edge; real Sun, 22 Dec 2026: a branch moved the centre
+  // by 6' unnoticed). x, y and diamPx are then the circle fitted to the edge that still shows, if enough of it does (sure).
+  bool covered = false;
+  bool sure = true;         // false: covered, and too little edge to know the centre. Don't steer by it.
 };
 
+constexpr const char* SUN_COVERED = "something is in front of the sun";
 constexpr int SUN_MIN_CONTRAST = 30;
 
 SunResult detectSun(const uint8_t* img, int w, int h, float expectedDiamPx);

@@ -75,10 +75,14 @@ for(const p of SFT_PARTS){
    transparent:p.key==='film',opacity:p.key==='film'?0.88:1,side:T.DoubleSide,flatShading:!p.standin}));
  m.userData=p;root.add(m);meshes.push(m);
  const l=document.createElement('label');
- l.innerHTML='<input type="checkbox" checked><span class="sft3d-sw" style="background:'+p.colour+'"></span><span'+(p.standin?' style="color:var(--mut)"':'')+'>'+p.name+'</span>';
- l.querySelector('input').addEventListener('change',e=>{m.visible=e.target.checked;draw()});list.appendChild(l);
+ m.visible=!p.hidden;
+ l.innerHTML='<input type="checkbox"'+(p.hidden?'':' checked')+'><span class="sft3d-sw" style="background:'+p.colour+'"></span><span'+(p.standin?' style="color:var(--mut)"':'')+'>'+p.name+'</span>';
+ const cb=l.querySelector('input');m.userData.cb=cb;
+ cb.addEventListener('change',e=>{m.visible=e.target.checked;
+  if(m.visible&&p.drop)for(const o of meshes)if(o!==m&&o.userData.drop){o.visible=false;o.userData.cb.checked=false}  // one riser at a time
+  if(p.drop)frame();draw()});list.appendChild(l);
 }
-const box=new T.Box3().setFromObject(root),centre=box.getCenter(new T.Vector3()),radius=box.getSize(new T.Vector3()).length()/2;
+const box=new T.Box3();for(const m of meshes)if(m.visible)box.expandByObject(m);const centre=box.getCenter(new T.Vector3()),radius=box.getSize(new T.Vector3()).length()/2;
 const ctl=new T.OrbitControls(cam,r.domElement);ctl.enableDamping=true;ctl.target.copy(centre);
 function resetView(){const d=radius*3.2/Math.min(1,Math.pow(cam.aspect,0.85));
  cam.position.copy(centre).add(new T.Vector3(0.75,0.45,-0.95).normalize().multiplyScalar(d));ctl.target.copy(centre);ctl.update();draw()}
@@ -88,7 +92,7 @@ function frame(){const b=new T.Box3();for(const m of meshes)if(m.visible)b.expan
  const c=b.getCenter(new T.Vector3()),need=b.getSize(new T.Vector3()).length()/2*3.2/Math.min(1,Math.pow(cam.aspect,0.85));
  const dir=cam.position.clone().sub(ctl.target);const d=Math.max(dir.length(),need);
  ctl.target.copy(c);cam.position.copy(c).add(dir.setLength(d));ctl.update()}
-ex.addEventListener('input',()=>{const k=+ex.value;for(const m of meshes)m.position.y=m.userData.step*SPREAD*k;frame();draw()});
+ex.addEventListener('input',()=>{const k=+ex.value;for(const m of meshes){m.position.y=m.userData.step*SPREAD*k;m.position.z=-(m.userData.drop||0)*SPREAD*k}frame();draw()});
 const see=document.getElementById('sft3d-see');
 see.addEventListener('change',()=>{for(const m of meshes)if(m.userData.key==='body'||m.userData.key==='lid'){
  m.material.transparent=see.checked;m.material.opacity=see.checked?0.22:1;m.material.depthWrite=!see.checked;m.material.needsUpdate=true}draw()});

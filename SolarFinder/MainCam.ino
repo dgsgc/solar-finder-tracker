@@ -46,8 +46,16 @@ constexpr uint32_t MC_POLL_MS = 2500;        // ask for the last sub this often 
 constexpr uint32_t MC_REPLY_TIMEOUT_MS = 30000;  // with nothing arriving
 constexpr uint32_t MC_CONT_MS = 15000;       // two new subs closer than this: the ASIAIR is taking them on its own
 constexpr float MC_SEARCH_ARCMIN = 60;       // how far from the finder's target the spiral goes
-constexpr float MC_CENTRE_TOL = 0.08f;       // centred: within this share of the sub's shorter side (the finder's mounting limits it anyway)
-constexpr int MC_CENTRE_TRIES = 3;           // centring moves after the test move
+constexpr float MC_CENTRE_TOL = 0.08f;       // centred: never further out than this share of the sub's shorter side,
+constexpr float MC_CENTRE_SUN = 0.1f;        // and within this share of the Sun's radius (1.6') when the finder gets the subs by itself,
+constexpr float MC_CENTRE_SUN_ASK = 0.25f;   // or this (4') when the user takes each one. (Until 22 Dec 2026 only the 8%: 16' on an
+                                             // APS-C camera at 660 mm, so a Sun 5' out counted as centred.)
+constexpr float MC_CENTRE_SUN_NEAR = 0.35f;  // the check after Find leaves the Sun alone within this (5.7'; owner: 5.3' is fine). Once it
+                                             // does move, it goes for the middle, as Check main camera always does.
+constexpr uint32_t MC_QUIET_MS = 90000;      // the check after Find: no Preview read in this long, leave it
+// While holding, it looks again: the finder's bracket gives a little as the scope turns (3.7' and 5' in an hour, 22 Dec 2026).
+constexpr uint32_t MC_AGAIN_FIRST_MS = 5 * 60000, MC_AGAIN_MS = 15 * 60000;
+constexpr int MC_CENTRE_TRIES = 4;           // centring moves after the test move
 constexpr int MC_MAX_OBS = 8;
 
 // ---------------- Reading subs from the ASIAIR (port 4800) ----------------
@@ -78,6 +86,7 @@ MainView mcView;
 static int mcSubW = 0, mcSubH = 0;
 static int mcFullW = 0, mcFullH = 0;  // the biggest sub seen since start-up: smaller ones are cropped
 static float mcDarkRef = 0;
+static bool mcRaw = false;            // the last sub came as real pixel values, not the ASIAIR's stretched thumbnail
 static uint32_t mcSubsRead = 0;
 static char mcReadErr[96] = "";
 
@@ -275,13 +284,14 @@ static void mcReadPoll(bool want) {
   if (!airMode() || visualUse || !(uint32_t)airIp()) return;
   thumbWatch(true, airIp());
   strlcpy(mcReadErr, thumbErr(), sizeof(mcReadErr));
-  int w = 0, h = 0; uint32_t ask = 0;
-  if (!thumbTake(mcGrid, &w, &h, &ask)) return;
+  int w = 0, h = 0; uint32_t ask = 0; bool raw = false;
+  if (!thumbTake(mcGrid, &w, &h, &ask, &raw)) return;
+  mcRaw = raw;
   mcSubW = w; mcSubH = h; rd.askMs = ask;
   mcSubsRead++;
   if (mcSubW * mcSubH > mcFullW * mcFullH) { mcFullW = mcSubW; mcFullH = mcSubH; }
-  mcView = mainAnalyse(mcGrid, 0, MV_THUMB_BRIGHT);
-  logMsg("Main camera: saved sub %s.", thumbName());
+  mcView = mainAnalyseSub(mcGrid, raw);
+  logMsg("Main camera: saved sub %s%s.", thumbName(), raw ? "" : " (thumbnail only)");
   if (mcView.kind != MainKind::DARK && mcView.kind != MainKind::NONE) shootLearn(expFromName(thumbName()));
   mcOnSub();
 #endif
@@ -377,11 +387,24 @@ struct McRun {
   bool bg = false;        // ASIAIR, after the user's Yes: still reading subs, to offer centring
   uint32_t bgSince = 0;
   bool errShown = false;  // the page shows a reading error
+  bool quiet = false;     // the check that follows each Find (target already saved): never searches or asks
+  bool again = false;     // a look again while holding: if it can't be done now, nothing changes and nobody is bothered
+  bool warn = false;      // ...and couldn't be done: the page says why while holding
   bool offer = false;     // a sub showed the Sun off the middle: the page offers to centre it
   float offR = 0;         // the Sun's radius in that sub (main px)
   bool shoot = false;     // the finder is taking the Preview itself (MountAirShoot.ino, with the user's key)
   bool ownShot = false;   // ...and has saved it: the next new thumbnail is that Preview, taken here
   bool ownDefault = false; // ...at the starting exposure (nothing learned yet)
+  // The edge search: a close-up camera sees only part of the Sun, so its centre is worked out from the edge.
+  bool canShoot = false;  // the finder takes the Previews itself (or they come on their own): several more are no trouble
+  float ebx = 0, eby = 0; // an offset with the Sun in the middle of the picture: the ways out to the edge start here
+  float sox = 0, soy = 0; // where the Sun was first seen: kept if the search doesn't work out
+  float ecx = 0, ecy = 0; // the best guess so far of the offset that puts the Sun's centre in the middle
+  int ray = -1;           // the way out being tried (0..2), -1: finding a start inside the Sun
+  float rIn = 0, rOut = 0, rAt = 0;  // on it: the furthest place on the Sun, the nearest on the sky (0: none), here
+  int eSteps = 0;
+  int nEdge = 0;
+  float eox[4], eoy[4], enx[4], eny[4], ein[4], er[4];  // offset; the way to the Sun's centre, middle to edge, radius (sub px)
   char msg[180] = "";
 } mc;
 
@@ -431,6 +454,52 @@ static void mcFail(const char* why) {
   mcSay("%s", why);
   logMsg("Main camera check: %s", why);
   mcReadClose();
+}
+
+// ---------------- The check after every Find (owner, 22 Dec 2026) ----------------
+// The main camera is what matters: the finder's bracket gives a little (5' in an hour that day), so each Find, and each
+// calibration after a meridian flip, ends by centring the Sun in the main camera and saving the target again. Only when
+// the finder can take the Previews itself (the user's ASIAIR key; it takes none unless the app is on Preview and idle),
+// and not over a framing the user saved on purpose. If anything's in the way it keeps the saved target and says so.
+static bool mcAutoOn = true, mcFramed = false;
+void loadMcAuto() { prefs.begin("solarfinder", true); mcAutoOn = prefs.getBool("mcauto", true); mcFramed = prefs.getBool("framed", false); prefs.end(); }
+void setMcAuto(bool on) {
+  mcAutoOn = on;
+  prefs.begin("solarfinder", false); prefs.putBool("mcauto", on); prefs.end();
+  logMsg("Main camera check after each Find: %s.", on ? "on" : "off");
+}
+static void mcSetFramed(bool f) {
+  if (f == mcFramed) return;
+  mcFramed = f;
+  prefs.begin("solarfinder", false); prefs.putBool("framed", f); prefs.end();
+}
+static bool mcAutoCan() { return airMode() && !visualUse && airKeySet() && thumbsAvailable(); }
+
+// The check after Find can't go on: hold the best target known.
+static McRun mcBefore;           // what the page showed before a look again
+static uint32_t mcLookedAt = 0;  // the last check's end, or a Find's hold
+static bool mcFirstAgain = true;
+static bool mcCloseUp = false;   // the last look again saw only part of the Sun: no more of them until the next Find
+static void mcQuietEnd(const char* why) {
+  shootStop();
+  if (mc.again && !mc.phase) {
+    mc = mcBefore;
+    mc.ox = mc.oy = 0;
+    mcReadClose();
+    logMsg("Main camera: not checked again this time (%s) Holding the saved target.", why);
+    return;
+  }
+  if (mc.phase) { mc.ox = mc.phase >= 3 ? mc.sox : mc.bx; mc.oy = mc.phase >= 3 ? mc.soy : mc.by; mcSucceed("The Sun is in your main camera's picture, not centred yet."); }
+  else { mc.st = McSt::DONE; mc.ox = mc.oy = 0; centredCount = 0; mcReadClose(); }
+  mc.warn = true;
+  mcSay("Main camera not checked: %s", why);
+  logMsg("Main camera check after Find stopped: %s Holding the saved target.", why);
+}
+
+// A Moon or planet run: the main camera check is the Sun's, so nothing of it carries on.
+void mcNightRun() {
+  if (mc.bg) mcReadClose();
+  mc = McRun();
 }
 
 void mcStart() {
@@ -497,6 +566,11 @@ static void mcMoveBy(float fx, float fy, float ex, float ey) {
 }
 
 static bool mcCropped() { return mcSubW * mcSubH < mcFullW * mcFullH; }
+// How far (sub px) from the middle still counts as centred.
+static float mcTol(const MainView& v) {
+  const float side = min(mcSubW, mcSubH);
+  return constrain((mc.quiet && mc.phase == 0 ? MC_CENTRE_SUN_NEAR : mc.canShoot || mc.cont ? MC_CENTRE_SUN : MC_CENTRE_SUN_ASK) * v.r, 0.006f * side, MC_CENTRE_TOL * side);
+}
 static bool mcHasCentre(const MainView& v) { return v.kind == MainKind::DISC || (v.kind == MainKind::PARTIAL && v.r > 0); }
 
 // The map from finder moves to Sun shifts in the sub, from every sub with a centre so far. With moves in
@@ -566,7 +640,7 @@ static void mcAfterYes() {
   if (mc.nObs < MC_MAX_OBS) {
     mc.ofx[mc.nObs] = mc.ox; mc.ofy[mc.nObs] = mc.oy; mc.scx[mc.nObs] = v.cx; mc.scy[mc.nObs] = v.cy; mc.nObs++;
   }
-  if (hypotf(mcSubW / 2.0f - v.cx, mcSubH / 2.0f - v.cy) < MC_CENTRE_TOL * min(mcSubW, mcSubH)) {
+  if (hypotf(mcSubW / 2.0f - v.cx, mcSubH / 2.0f - v.cy) < mcTol(v)) {
     mcSay("Saved. Your sub shows the Sun centred in your main camera.");
     logMsg("Main camera sub: Sun centred.");
     return;
@@ -574,10 +648,161 @@ static void mcAfterYes() {
   mcOffer(v);
 }
 
+// ---------------- Close-up cameras: the Sun's centre from its edge ----------------
+// The picture can't show the whole disc, so from a place on the Sun the finder moves out three ways (120 deg apart)
+// until each shows the edge. The Sun's size is known, so three places on its edge give its centre.
+constexpr int MC_EDGE_STEPS = 24;       // subs in all before giving up
+static float mcSunR() { return expectedDiamPx() / 2; }  // finder px
+// The disc is wider than the picture's longer side: with it centred no edge would show. (Wider than the shorter side
+// only, both its sides show, and the usual centring works.)
+static bool mcTooClose(const MainView& v) {
+  return v.kind == MainKind::FILLED || (v.kind == MainKind::PARTIAL && (v.r <= 0 || 2 * v.r > 0.92f * max(mcSubW, mcSubH)));
+}
+
+// Fits the offset of the Sun's centre (c), the main camera's scale (k, sub px per finder px) and its turn and mirror
+// to the edges seen: |o - c| = R - in / k, and the way to the centre in the sub is that of (o - c), turned.
+// Returns how badly they disagree (about 1: as well as they can be measured), or -1.
+static float mcEdgeFit(float* cx, float* cy) {
+  const int n = mc.nEdge;
+  const float R = mcSunR();
+  if (n < 2) return -1;
+  float lr = 0; int nr = 0;
+  for (int i = 0; i < n; i++) if (mc.er[i] > 0) { lr += logf(mc.er[i] / R); nr++; }
+  const float k0 = nr ? expf(lr / nr) : 0, kMin = 0.4f * min(mcSubW, mcSubH) / R;
+  float best = 1e9f, bk = 0, ba = 0, bs = 1;
+  for (int q = 0; q < 70; q++) {
+    const float k = kMin * powf(1.06f, q);
+    for (int st = 0; st < 2; st++) {
+      // Two starts: the running guess, and the middle of the edges.
+      float x = mc.ecx, y = mc.ecy;
+      if (st) { x = y = 0; for (int i = 0; i < n; i++) { x += mc.eox[i] / n; y += mc.eoy[i] / n; } }
+      for (int it = 0; it < 12; it++) {
+        float a = 1e-4f, b = 0, c = 1e-4f, gx = 0, gy = 0;
+        for (int i = 0; i < n; i++) {
+          const float dx = x - mc.eox[i], dy = y - mc.eoy[i], d = max(1e-3f, hypotf(dx, dy)), e = d - (R - mc.ein[i] / k);
+          const float ux = dx / d, uy = dy / d;
+          a += ux * ux; b += ux * uy; c += uy * uy; gx += ux * e; gy += uy * e;
+        }
+        const float det = a * c - b * b;
+        if (fabsf(det) < 1e-6f) break;
+        x -= (c * gx - b * gy) / det; y -= (a * gy - b * gx) / det;
+      }
+      float cost = 0;
+      for (int i = 0; i < n; i++) { const float e = (hypotf(x - mc.eox[i], y - mc.eoy[i]) - (R - mc.ein[i] / k)) / (0.03f * R); cost += e * e; }
+      if (k0 > 0) { const float e = logf(k / k0) / 0.2f; cost += e * e; }
+      for (int f = 1; f >= -1; f -= 2) {
+        // The turn that best takes (o - c), mirrored or not, to the way seen in the sub.
+        float sc = 0, ss = 0;
+        for (int i = 0; i < n; i++) {
+          const float dx = mc.eox[i] - x, dy = (mc.eoy[i] - y) * f, d = max(1e-3f, hypotf(dx, dy));
+          sc += (dx * mc.enx[i] + dy * mc.eny[i]) / d; ss += (dx * mc.eny[i] - dy * mc.enx[i]) / d;
+        }
+        const float off = 2 * (n - hypotf(sc, ss)) / (0.1f * 0.1f);  // sum of squared angles, 0.1 rad each
+        if (cost + off < best) { best = cost + off; *cx = x; *cy = y; bk = k; ba = atan2f(ss, sc); bs = f; }
+      }
+    }
+  }
+  if (best > 1e8f) return -1;
+  mc.m[0] = bk * cosf(ba); mc.m[1] = -bk * sinf(ba) * bs; mc.m[2] = bk * sinf(ba); mc.m[3] = bk * cosf(ba) * bs;
+  return sqrtf(best / (2 * n));
+}
+
+static void mcRayDir(int k, float* x, float* y) { const float a = 2.0943951f * k; *x = cosf(a); *y = sinf(a); }
+
+static void mcRayGo(float t) {
+  float ux, uy; mcRayDir(mc.ray, &ux, &uy);
+  mc.rAt = t;
+  mcSay("Your camera sees only part of the Sun: finding its edge to work out the centre (side %d of 3).", mc.ray + 1);
+  logMsg("Main camera: close-up, looking for the Sun's edge, side %d of 3, %.1f px out.", mc.ray + 1, t);
+  mcSetOffset(mc.ebx + ux * t, mc.eby + uy * t);
+}
+
+// Out along the next side, to where the edge should be going by the centre guessed so far.
+static void mcRayStart(int k) {
+  mc.ray = k; mc.rIn = 0; mc.rOut = 0;
+  float ux, uy; mcRayDir(k, &ux, &uy);
+  const float R = mcSunR(), wx = mc.ebx - mc.ecx, wy = mc.eby - mc.ecy, b = wx * ux + wy * uy, q = b * b - (wx * wx + wy * wy - R * R);
+  mcRayGo(q > 0 ? constrain(-b + sqrtf(q), 0.15f * R, 2 * R) : R);
+}
+
+static void mcEdgeGiveUp(const char* why) {
+  logMsg("Main camera: the Sun's edge search stopped (%s).", why);
+  mc.ox = mc.sox; mc.oy = mc.soy;
+  centredCount = 0;  // back to where it was first seen
+  mc.phase = 0;
+  mcSucceed("The Sun is in your main camera's picture (a close-up). To move to another part of it, press Move the Sun in the picture.");
+}
+
+// One sub of the edge search.
+static void mcEdgeStep(const MainView& v) {
+  const float R = mcSunR();
+  const bool in = v.kind == MainKind::FILLED || (v.edge && v.in > 0);
+  if (mc.phase == 4) {  // at the centre worked out: the Sun must fill the middle
+    if (!in) { mcEdgeGiveUp("no Sun at the centre it worked out"); return; }
+    mc.mOk = true;
+    mcSucceed("The middle of the Sun is in the middle of your main camera's picture (a close-up). To move to a sunspot or the edge, press Move the Sun in the picture.");
+    return;
+  }
+  if (mc.phase != 3) {
+    mc.phase = 3; mc.nEdge = 0; mc.eSteps = 0; mc.nObs = 0; mc.ray = -1; mc.rAt = 0;
+    mc.sox = mc.ox; mc.soy = mc.oy; mc.ecx = mc.ox; mc.ecy = mc.oy;
+    cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
+    saveSettings();
+    logMsg("Main camera: a close-up, only part of the Sun fits. Target saved (%.1f, %.1f); finding the Sun's centre from its edge.", cfg.targetX, cfg.targetY);
+  }
+  if (++mc.eSteps > MC_EDGE_STEPS) { mcEdgeGiveUp("too many steps"); return; }
+  if (mc.ray < 0) {
+    if (in) { mc.ebx = mc.ox; mc.eby = mc.oy; mcRayStart(0); return; }
+    // First seen from off the Sun: step 120 deg apart, and on from any place that's nearer to it.
+    if (!v.edge && mc.rAt == 0) { mcEdgeGiveUp("no way onto the Sun"); return; }
+    const float here = v.edge ? v.in : -1e9f;
+    if (mc.rAt == 0) { mc.rIn = here; mc.ebx = mc.ox; mc.eby = mc.oy; mc.rOut = 0; }
+    else if (here > mc.rIn) { mc.rIn = here; mc.ebx = mc.ox; mc.eby = mc.oy; mc.rAt = 0; }  // nearer: the same way again
+    else { mc.rOut += 1; }
+    if (mc.rAt >= 3) { mcEdgeGiveUp("no way onto the Sun"); return; }
+    mc.rAt += 1;
+    const float a = 2.0943951f * mc.rOut;
+    mcSay("Your camera sees only the Sun's edge: moving onto the Sun.");
+    logMsg("Main camera: only the Sun's edge in view, moving onto it (step %d).", mc.eSteps);
+    mcSetOffset(mc.ebx + 0.5f * R * cosf(a), mc.eby + 0.5f * R * sinf(a));
+    return;
+  }
+  // Where the edge crosses the middle: known if it's in view, else between the furthest place on and the nearest off.
+  const bool seen = v.edge && v.kind == MainKind::PARTIAL;
+  if (!seen) {
+    if (in) mc.rIn = mc.rAt; else mc.rOut = mc.rAt;
+    if (mc.rOut > 0 && mc.rOut - mc.rIn < 0.04f * R) { mcEdgeGiveUp("no clear edge between the Sun and the sky"); return; }
+    if (!mc.rOut && mc.rIn > 2.3f * R) { mcEdgeGiveUp("no edge where it should be"); return; }
+    mcRayGo(mc.rOut > 0 ? 0.5f * (mc.rIn + mc.rOut) : mc.rIn + 0.45f * R);
+    return;
+  }
+  const int i = mc.nEdge++;
+  mc.eox[i] = mc.ox; mc.eoy[i] = mc.oy; mc.enx[i] = v.nx; mc.eny[i] = v.ny; mc.ein[i] = v.in; mc.er[i] = v.r;
+  logMsg("Main camera: the Sun's edge, side %d of 3, %.0f px from the middle of the sub.", mc.ray + 1, v.in);
+  if (i == 0) {
+    float ux, uy; mcRayDir(0, &ux, &uy);
+    mc.ecx = mc.ox - R * ux; mc.ecy = mc.oy - R * uy;  // a first guess: straight out from the centre
+  } else {
+    float x = mc.ecx, y = mc.ecy;
+    const float bad = mcEdgeFit(&x, &y);
+    if (bad >= 0 && hypotf(x - mc.ebx, y - mc.eby) < 1.1f * R) { mc.ecx = x; mc.ecy = y; }
+    if (mc.nEdge == 3) {
+      logMsg("Main camera: the Sun's centre is %.1f, %.1f px from the start (fit %.1f).", mc.ecx - mc.sox, mc.ecy - mc.soy, bad);
+      if (bad < 0 || bad > 3) { mcEdgeGiveUp("the three edges don't fit one Sun"); return; }
+      mc.phase = 4;
+      mcSay("Moving to the middle of the Sun.");
+      mcSetOffset(mc.ecx, mc.ecy);
+      return;
+    }
+  }
+  mcRayStart(mc.ray + 1);
+}
+
 // What the main camera saw at the current offset (from a sub, or the user's answer: sun true/false).
 static void mcJudge(bool sun, bool fromSub) {
   const MainView& v = mcView;
   const float cw = mcSubW / 2.0f, ch = mcSubH / 2.0f, shortSide = min(mcSubW, mcSubH);
+  if (fromSub && mc.phase >= 3) { mcEdgeStep(v); return; }
   if (!sun) {
     if (mc.phase == 0 && fromSub) {
       // Full auto (ASIAIR, 9 Dec 2026, owner): a sub saved since the finder held here shows no Sun: search.
@@ -592,6 +817,11 @@ static void mcJudge(bool sun, bool fromSub) {
     return;
   }
   const bool cropped = mc.autoSrc && mcCropped();
+  // A look again through a close-up camera: finding its centre means moving out to the Sun's edge and back, never in the
+  // middle of a hold. The Sun is in the picture: leave it.
+  if (mc.again && mc.phase == 0 && !cropped && mcTooClose(v)) { mcCloseUp = true; mcQuietEnd("your camera sees only part of the Sun."); return; }
+  // A close-up: only with real pixel values, and when the user needn't take each Preview.
+  if (fromSub && mc.autoSrc && mc.phase == 0 && !cropped && mcRaw && (mc.canShoot || mc.cont) && mcTooClose(v)) { mcEdgeStep(v); return; }
   if (!mc.autoSrc || cropped || !mcHasCentre(v)) {
     if (mc.phase) { mc.ox = mc.bx; mc.oy = mc.by; }
     mcSucceed(cropped ? "The Sun is in your main camera's picture. That sub was cropped (Focus or Video mode): "
@@ -607,8 +837,9 @@ static void mcJudge(bool sun, bool fromSub) {
   bool both = false;
   const bool mapped = mc.nObs >= 2 && mcFitM(&both);
   if (both) mc.mOk = true;
-  if (hypotf(cw - v.cx, ch - v.cy) < MC_CENTRE_TOL * shortSide) {
+  if (hypotf(cw - v.cx, ch - v.cy) < mcTol(v)) {
     if (mapped) mc.mOk = true;  // the map just put it in the middle
+    mcSetFramed(false);
     mcSucceed("The Sun is centred in your main camera.");
     return;
   }
@@ -617,6 +848,11 @@ static void mcJudge(bool sun, bool fromSub) {
     cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
     saveSettings();
     logMsg("Main camera: Sun in the saved sub, off the middle. Target saved (%.1f, %.1f); centring it.", cfg.targetX, cfg.targetY);
+  }
+  if (mc.nObs == 1 && mc.again && mc.mOk) {  // the last check learned how the camera is turned: no test move
+    mc.tries++; mc.phase = 2;
+    mcMoveBy(mc.ox, mc.oy, cw - v.cx, ch - v.cy);
+    return;
   }
   if (mc.nObs == 1) {
     // Test move: big enough to measure, small enough to keep the Sun in the sub.
@@ -702,8 +938,12 @@ void mcFrame(int dir, float arcmin) {
     dx = (mc.m[3] * ex - mc.m[1] * ey) / det; dy = (-mc.m[2] * ex + mc.m[0] * ey) / det;
   } else {
     // Pointing north = the Sun held further along DEC+'s picture direction; west = along RA+'s.
-    const float rl = max(1e-6f, hypotf(cal.raX, cal.raY)), dl = max(1e-6f, hypotf(cal.decX, cal.decY));
-    const float nx = cal.decX / dl, ny = cal.decY / dl, wx = cal.raX / rl, wy = cal.raY / rl;
+    // PC mode: from the test slews' north and east (on an alt-az mount holding with MoveAxis, RA+ and DEC+ are
+    // azimuth and altitude moves).
+    const bool sky = pcMode() && (cal.nX != 0 || cal.nY != 0) && (cal.eX != 0 || cal.eY != 0);
+    const float rX = sky ? -cal.eX : cal.raX, rY = sky ? -cal.eY : cal.raY, dX = sky ? cal.nX : cal.decX, dY = sky ? cal.nY : cal.decY;
+    const float rl = max(1e-6f, hypotf(rX, rY)), dl = max(1e-6f, hypotf(dX, dY));
+    const float nx = dX / dl, ny = dY / dl, wx = rX / rl, wy = rY / rl;
     if (dir == 0) { dx = nx; dy = ny; } else if (dir == 1) { dx = -nx; dy = -ny; }
     else if (dir == 2) { dx = -wx; dy = -wy; } else { dx = wx; dy = wy; }
   }
@@ -714,14 +954,15 @@ void mcFrame(int dir, float arcmin) {
   mc.oy = constrain(mc.t0y + mc.oy, m, frameH - 1 - m) - mc.t0y;
   centredCount = 0;
   if (mc.hand) mcSay("Moved %.1f'. Centred in the eyepiece? Press Done.", hypotf(mc.ox, mc.oy) * arcsecPerPx() / 60);
-  else mcSay(visualUse ? "Framing moved %.1f' from the saved target. Look in the eyepiece, then Save."
-                       : "Framing moved %.1f' from the saved target. Take a sub to check, then Save.", hypotf(mc.ox, mc.oy) * arcsecPerPx() / 60);
+  else mcSay(visualUse ? "Framing moved %.1f' from the saved target. Look in the eyepiece, then press Keep it here."
+                       : "Framing moved %.1f' from the saved target. Take a Preview to check, then press Keep it here.", hypotf(mc.ox, mc.oy) * arcsecPerPx() / 60);
 }
 
 void mcFrameSave() {
   if (mc.st != McSt::FRAME) return;
   cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
   saveSettings();
+  mcSetFramed(!mc.hand);
   mc.st = McSt::DONE;
   mc.ox = mc.oy = 0; mc.t0x = cfg.targetX; mc.t0y = cfg.targetY;
   mcSay(mc.hand ? "Centred and saved: Find the Sun goes straight back to it." : "Framing saved: Find the Sun goes straight back to it.");
@@ -733,10 +974,12 @@ static void mcPrompt() {
   if (mc.shoot) {
     if (mc.phase == 1) mcSay("The finder moved the scope a little to learn how your camera is turned. Taking a Preview.");
     else if (mc.phase == 2) mcSay("The finder moved the Sun towards the middle (move %d). Taking a Preview.", mc.tries);
+    else if (mc.phase >= 3) {}  // the edge search says where it is
     else mcSay(mc.spiral ? "The finder moved the scope (search step %d). Taking a Preview." : "Taking a Preview with your main camera.", mc.spiral);
     return;
   }
-  if (mc.cont) mcSay(mc.phase == 0 ? "Looking at your saved subs." : "Waiting for the next saved sub.");
+  if (mc.phase >= 3) {}  // the edge search says where it is
+  else if (mc.cont) mcSay(mc.phase == 0 ? "Looking at your saved subs." : "Waiting for the next saved sub.");
   else if (mc.phase == 1) mcSay("Take a Preview in the ASIAIR app and press Save. The finder moved the scope a little to learn how your camera is turned.");
   else if (mc.phase == 2) mcSay("Take a Preview and press Save: the finder moved the Sun towards the middle (move %d).", mc.tries);
   else if (!mc.spiral) mcSay("%s", "");  // the page shows the steps and what the finder is doing
@@ -747,7 +990,8 @@ static void mcPrompt() {
 static void mcShootPoll() {
   if (!mc.shoot) return;
   const int r = shootPoll();
-  if (r > 0) { mc.shoot = false; mc.ownShot = true; mc.ownDefault = shootUsedDefault(); thumbLookNow(); mcSay("Preview saved: reading it."); }
+  if (r < 0 && mc.quiet) { char why[150]; snprintf(why, sizeof(why), "%s.", r == -2 ? "the Preview was stopped" : shootMsg()); mcQuietEnd(why); return; }
+  if (r > 0) { mc.shoot = false; mc.ownShot = true; mc.canShoot = true; mc.ownDefault = shootUsedDefault(); thumbLookNow(); mcSay("Preview saved: reading it."); }
   else if (r == -2) mc.shoot = false;  // stopped
   else if (r < 0) {
     mc.shoot = false;
@@ -756,7 +1000,7 @@ static void mcShootPoll() {
   }
 }
 
-// A new Find: the first-time check may start once the finder holds the Sun.
+// A new Find, or a new calibration: the check may start once the finder holds the Sun.
 void mcNewRun() {
   if (mc.st == McSt::DONE || mc.st == McSt::FAIL) mc.st = McSt::OFF;
   mc.autoArmed = true;
@@ -766,7 +1010,32 @@ void mcNewRun() {
 void mcUpdate() {
   const bool running = mode == Mode::CENTRING || mode == Mode::CALIBRATING || mode == Mode::FINDING || mode == Mode::WAITING;
   // First-time setup: once the finder holds the Sun with no target saved, the check starts by itself.
-  if (mc.st == McSt::OFF && mc.autoArmed && !targetSet() && mode == Mode::CENTRING && centredCount >= 2) { mc.autoArmed = false; mcStart(); }
+  if (mc.st == McSt::OFF && mc.autoArmed && !targetSet() && mode == Mode::CENTRING && centredCount >= 2 && findBody == SkyBody::SUN) { mc.autoArmed = false; mcStart(); }
+  if (mc.st == McSt::OFF && mc.autoArmed && targetSet() && mode == Mode::CENTRING && centredCount >= 2 && findBody == SkyBody::SUN) {
+    mc.autoArmed = false;
+    if (mcAutoOn && mcAutoCan()) {
+      if (mcFramed) logMsg("Main camera: keeping the framing you saved (Check it now, under Settings, Main camera, centres the Sun again).");
+      else { logMsg("Checking the Sun is centred in the main camera after Find."); mcStart(); mc.quiet = true; }
+    }
+  }
+  // Holding: a look again now and then. Only when the finder takes the Previews itself (the app on Preview and idle:
+  // never in a recording), nothing in front of the Sun, and not over a framing the user chose.
+  const bool resting = (mc.st == McSt::OFF || mc.st == McSt::DONE) && !mc.bg && !mc.offer;
+  if (mode != Mode::CENTRING || !resting) { mcLookedAt = millis(); if (mode != Mode::CENTRING) { mcFirstAgain = true; mcCloseUp = false; } }
+  else if (centredCount >= 2 && millis() - mcLookedAt > (mcFirstAgain ? MC_AGAIN_FIRST_MS : MC_AGAIN_MS)) {
+    mcLookedAt = millis();
+    if (cfg.hold && targetSet() && findBody == SkyBody::SUN && mcAutoOn && mcAutoCan() && !mcFramed && !mcCloseUp && !coverSince && !lastSun.covered) {
+      mcFirstAgain = false;
+      logMsg("Checking the Sun is still centred in the main camera.");
+      const McRun was = mc;
+      const float worst = holdMaxErrPx; const uint32_t since = holdSinceMs;
+      mcStart();
+      holdMaxErrPx = worst; holdSinceMs = since;
+      mcBefore = was;
+      mc.quiet = mc.again = true;
+      mc.mOk = was.mOk; memcpy(mc.m, was.m, sizeof(mc.m));
+    }
+  }
   if (mc.st == McSt::DONE && mc.bg) {
     // After the user's Yes: keep reading subs while the finder holds, to offer centring.
     if (mode != Mode::CENTRING || millis() - mc.bgSince > MC_BG_MS) { mc.bg = false; mcReadClose(); return; }
@@ -802,6 +1071,7 @@ void mcUpdate() {
     mc.ownShot = false;
     mc.shoot = mc.autoSrc && !mc.cont && shootStart();  // with the user's key, the finder takes the Preview itself
     // The page shows the question; this line is only what's extra.
+    if (mc.quiet && !mc.shoot) { mcQuietEnd("the ASIAIR's command port didn't answer."); return; }
     if (!mc.autoSrc) { if (mc.spiral) mcSay("The finder moved the scope (search step %d): look again.", mc.spiral); else mcSay("%s", ""); }
     else mcPrompt();
     return;
@@ -811,6 +1081,7 @@ void mcUpdate() {
   mcShootPoll();
   mcReadPoll(true);
   if (mc.st != McSt::SUB) return;
+  if (!mc.newSub && mc.quiet && now - mc.holdAt > MC_QUIET_MS) { mcQuietEnd("the Preview couldn't be read."); return; }
   if (!mc.newSub) {
     // Subs stopped coming on their own: ask for one.
     if (mc.cont && now - mc.lastSubAt > 20000) { mc.cont = false; mcPrompt(); }
@@ -820,7 +1091,7 @@ void mcUpdate() {
     } else if (!mcReadErr[0] && mc.errShown) { mc.errShown = false; mcPrompt(); }  // working again
     if (mc.phase && mcReadErr[0] && now - mc.askedAt > 60000) {
       // Centring needs the saved subs: without them, keep the last place the Sun was seen.
-      mc.ox = mc.bx; mc.oy = mc.by;
+      mc.ox = mc.phase >= 3 ? mc.sox : mc.bx; mc.oy = mc.phase >= 3 ? mc.soy : mc.by;
       mcSucceed("The Sun is in your main camera's picture. The finder couldn't read your saved subs to centre it.");
     }
     return;
@@ -828,6 +1099,10 @@ void mcUpdate() {
   mc.newSub = false;
   logMsg("Main camera sub %dx%d: %s.", mcSubW, mcSubH, mcView.why);
   const bool sunSeen = mcView.kind != MainKind::DARK && mcView.kind != MainKind::NONE;
+  if (mc.quiet && mc.phase == 0 && !sunSeen) {
+    mcQuietEnd("no clear Sun in its Preview. If it should be there, check it now under Settings, Main camera.");
+    return;
+  }
   if (mc.ownDefault && !sunSeen) {
     // The finder's own Preview at its starting exposure shows nothing: likely the exposure, not the pointing.
     // Don't search on it: ask for an exposure (the user's next saved Preview is judged, and teaches it).
@@ -838,6 +1113,15 @@ void mcUpdate() {
     return;
   }
   mc.ownDefault = false;
+#if !MC_READ_SUBS
+  if (!mcRaw && !mcView.edge && mcView.kind == MainKind::DARK && mc.phase == 0) {
+    // Only the stretched thumbnail could be read, and it looks the same with the Sun filling it as with no Sun.
+    mc.asked = true;
+    mcSay("The finder couldn't tell whether the Sun is in your last Preview: answer Yes or No.");
+    logMsg("Main camera: thumbnail only, and no edge in it: asking on the page.");
+    return;
+  }
+#endif
   mcJudge(mcView.kind != MainKind::DARK && mcView.kind != MainKind::NONE, true);
 }
 
@@ -851,6 +1135,11 @@ void mcStatusJson(String& out) {
   out += ",\"shoot\":"; out += mc.shoot ? "true" : "false";
   out += ",\"cont\":"; out += mc.cont ? "true" : "false";
   out += ",\"ask\":"; out += mc.st == McSt::SUB && mc.asked ? "true" : "false";
+  out += ",\"quiet\":"; out += mc.quiet ? "true" : "false";
+  out += ",\"again\":"; out += mc.again && mcBusy() ? "true" : "false";
+  out += ",\"warn\":"; out += mc.warn ? "true" : "false";
+  out += ",\"after\":"; out += !mcAutoCan() ? -1 : mcAutoOn ? 1 : 0;  // the check after each Find: -1 can't here
+  out += ",\"framed\":"; out += mcFramed ? "true" : "false";
   out += ",\"offer\":"; out += mc.offer ? "true" : "false";
   out += ",\"bg\":"; out += mc.bg ? "true" : "false";
   out += ",\"pic\":"; out += mc.mOk ? "true" : "false";

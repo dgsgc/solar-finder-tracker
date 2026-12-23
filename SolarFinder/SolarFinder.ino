@@ -28,9 +28,10 @@
 //   press = start / stop, hold 1.5 s = menu (in the menu: press = next, hold = choose).
 // Web UI (setup, settings, firmware updates): join WiFi AP_SSID and open http://sft.local (or http://192.168.4.1)
 
+#include <functional>
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WebServer.h>
+#include "QuickServer.h"
 #include <Preferences.h>
 #include <Update.h>
 #include <ESPmDNS.h>
@@ -42,6 +43,11 @@
 #include <St4.h>
 #include "Config.h"
 #include "SunDetect.h"
+#include "SkyBody.h"
+#include "MoonLimb.h"
+#include "PointFind.h"
+#include "StarPos.h"
+#include "FilmCheck.h"
 #include "MainView.h"
 #include "Page.h"
 
@@ -104,11 +110,14 @@ static void apCaptiveUri() {}
 #endif
 
 St4 st4;
-WebServer server(80);
+QuickServer server(80);
 Preferences prefs;
 
 Settings cfg;
 Calibration cal;
+// Alt-az mounts (PC mode): the parallactic angle (deg) the calibration's vectors are turned for, or NAN (an
+// equatorial mount, or a calibration made before this was kept). Mount.ino turns the vectors as the field rotates.
+float calQ = NAN;
 PcConfig pc;  // PC mode settings (Mount.ino)
 
 // Camera / frame
@@ -140,6 +149,55 @@ uint32_t holdSinceMs = 0;    // when this run first reached HOLDING (0: not yet)
 float holdMaxErrPx = 0;      // worst error measured since then
 uint32_t findPressedMs = 0;  // last Start from the page: an ASIAIR found at a new address carries on with it (Scan.ino)
 uint32_t lostSince = 0;
+// Something in front of the Sun while holding (SunDetect.h: covered). Too little of its edge to steer by: wait, however
+// it comes and goes, for up to COVER_MAX_MS. The mount keeps tracking meanwhile, so the Sun stays where it was.
+uint32_t coverSince = 0, coverClearMs = 0;
+constexpr uint32_t COVER_MAX_MS = 20 * 60000;
+bool coverWaiting() { return mode == Mode::CENTRING && coverSince && (!lastSun.found || (lastSun.covered && !lastSun.sure)); }
+
+// ---- The page keeps answering while the finder waits for the mount (22 Dec 2026: frozen for seconds at a time) ----
+// Waiting for the ASIAIR's replies calls webServe(), and connecting to it runs beside the loop (runAside). What the page
+// asks for meanwhile: pictures and status at once; Find, Stop and Calibrate are noted and done as soon as the wait is
+// over (Stop also cuts it short); anything else is told to try again (503: the page does, by itself).
+static int webDepth = 0;             // 1: the loop is serving; 2: serving from inside a wait
+static volatile bool stopAsked = false;
+static char webTodo[4][10];          // commands noted, in order
+static SkyBody webTodoBody[4];
+static int webTodoN = 0;
+static char webDoing[10] = "";       // the one being done, for the page
+bool webNested() { return webDepth > 1; }
+void webServe() {
+  if (webDepth) return;              // called from a handler: it isn't re-entrant
+  webDepth = 2;
+  apDns.processNextRequest();
+  server.handleClient();
+  webDepth = 0;
+}
+void webDelay(uint32_t ms) { const uint32_t t0 = millis(); do { webServe(); delay(2); } while (millis() - t0 < ms && !stopAsked); }
+// Runs something slow (a connection being made, a search on the network) in its own task while the page is served.
+// It must not touch anything a page handler uses, nor write to the log.
+static bool runAside(const std::function<bool()>& f) {
+#ifndef SFT_SIM
+  struct Job { const std::function<bool()>* f; volatile bool ok, done; } j{&f, false, false};
+  if (!webDepth && xTaskCreatePinnedToCore([](void* p) {
+        Job* q = (Job*)p;
+        q->ok = (*q->f)();
+        __sync_synchronize();
+        q->done = true;
+        vTaskDelete(nullptr);
+      }, "netjob", 8192, &j, 1, nullptr, 1) == pdPASS) {
+    while (!j.done) { webServe(); delay(2); }
+    __sync_synchronize();
+    return j.ok;
+  }
+#endif
+  return f();
+}
+static void webNote(const char* c, SkyBody b) {
+  if (webTodoN >= 4) return;
+  strlcpy(webTodo[webTodoN], c, sizeof(webTodo[0]));
+  webTodoBody[webTodoN++] = b;
+}
 float lastErrPx = 0;
 float slewErrBefore = -1;  // PC mode: the error before a centring slew, to check the slew went the right way
 
@@ -220,7 +278,102 @@ void logMsg(const char* fmt, ...) {
 float sensorWidthMm = SENSOR_WIDTH_MM;  // set from the sensor found (initCamera)
 const char* sensorName = "?";
 float arcsecPerPx() { return 206265.0f * (sensorWidthMm / frameW) / cfg.focalMm; }
-float expectedDiamPx() { return cfg.focalMm * SUN_DIAMETER_RAD / (sensorWidthMm / frameW); }
+// ---------------- What the finder looks for ----------------
+// The Sun, always, unless a night mode was asked for with the start ("/cmd?do=start&body=moon", not on the page
+// yet: whether the night modes sit behind a setting is decided once they are tested). Back to the Sun on every
+// stop, so the Sun mode is exactly as before. Night moves: off unless turned on ("/set?nightmoves=1").
+volatile SkyBody findBody = SkyBody::SUN;
+SkyBody nextBody = SkyBody::SUN;  // asked for with the next start; used once
+SkyBody askedBody = SkyBody::SUN;  // the last one asked for: a Find carried on after finding the ASIAIR again keeps to it
+// The finder was last used on the Moon or a planet, so both solar filters may still be off. Saved, so it lasts over a
+// power cut: nothing starts for the Sun (page, case button, Start by itself) until the page confirms they're back on.
+bool filtersOff = false;
+void loadFiltersOff() { prefs.begin("solarfinder", true); filtersOff = prefs.getBool("filtoff", false); prefs.end(); }
+void setFiltersOff(bool off) {
+  if (off == filtersOff) return;
+  filtersOff = off;
+  prefs.begin("solarfinder", false); prefs.putBool("filtoff", off); prefs.end();
+  if (!off) logMsg("Solar filters confirmed back on.");
+}
+double findBodyDiamAs = 0;        // the Moon's size now (arcsec)
+bool nightMoves = false;
+// Planets wait for the night camera test: refused while this is false (the release). The
+// simulator sets it for each planet scenario.
+bool planetsReady = NIGHT_TEST;
+// The known stars round the planet, as pixel offsets from it (Mount.ino planetStarsUpdate, from the calibration).
+constexpr int PLANET_STARS_MAX = 24;
+float planetStarOff[2 * PLANET_STARS_MAX];
+volatile int planetStarsN = 0;
+bool isPlanet(SkyBody b) { return b != SkyBody::SUN && b != SkyBody::MOON; }
+// The film check (FilmCheck.h): off by default until its level is set from the bright-cloud test.
+bool filmCheck = FILM_CHECK_DEFAULT;
+void loadFilmCheck() { prefs.begin("solarfinder", true); filmCheck = prefs.getBool("filmcheck", FILM_CHECK_DEFAULT); prefs.end(); }
+void setFilmCheck(bool on) {
+  if (on == filmCheck) return;
+  filmCheck = on;
+  prefs.begin("solarfinder", false); prefs.putBool("filmcheck", filmCheck); prefs.end();
+  logMsg(filmCheck ? "Film check on: the finder won't look for the Sun by day with a bright sky (film off)." : "Film check off.");
+}
+// The texts during a run: "sun" / "Sun" in a Sun run, exactly as before; the body's name in a night run.
+const char* bodyLc() { return findBody == SkyBody::SUN ? "sun" : skyBodyName(findBody); }
+const char* bodyUc() { return skyBodyName(findBody); }
+// With "the" where English needs it: "the sun" / "The sun" (Sun runs, as before), "the Moon", "Mars".
+const char* bodyThe() { return findBody == SkyBody::SUN ? "the sun" : findBody == SkyBody::MOON ? "the Moon" : skyBodyName(findBody); }
+const char* bodyTheUc() { return findBody == SkyBody::SUN ? "The sun" : findBody == SkyBody::MOON ? "The Moon" : skyBodyName(findBody); }
+void stopFinder(const char* why);
+void stopFinderf(const char* fmt, ...) {
+  char b[200];
+  va_list a;
+  va_start(a, fmt);
+  vsnprintf(b, sizeof(b), fmt, a);
+  va_end(a);
+  stopFinder(b);
+}
+float expectedDiamPx() {
+  if (findBody == SkyBody::MOON && findBodyDiamAs > 0) return findBodyDiamAs / arcsecPerPx();
+  if (isPlanet(findBody)) return 3.0f;  // a point
+  return cfg.focalMm * SUN_DIAMETER_RAD / (sensorWidthMm / frameW);
+}
+
+void loadNightMoves() { prefs.begin("solarfinder", true); nightMoves = prefs.getBool("nightmoves", false); prefs.end(); }
+void setNightMoves(bool on) {
+  if (on == nightMoves) return;
+  nightMoves = on;
+  prefs.begin("solarfinder", false); prefs.putBool("nightmoves", nightMoves); prefs.end();
+  logMsg(nightMoves ? "Night moves on: the finder may move the mount to the Moon or a planet (solar film off)." : "Night moves off.");
+}
+// The frame's analysis for what is looked for: the Sun's detector, or the Moon's limb fit (same result type).
+// A planet: the points in the frame (PointFind.cpp), and of those the one the known stars say is the planet
+// (pickByStars), or the brightest before there is a calibration to place the stars with.
+SunResult detectPlanet(const uint8_t* img, int w, int h) {
+  const PointFindResult pf = findPoint(img, w, h, w / 2.0f, h / 2.0f, max(w, h) / 2);
+  SunResult r;
+  r.bg = (uint8_t)constrain((int)lroundf(pf.bg), 0, 255);
+  if (!pf.nPoints) { r.reason = pf.reason[0] ? pf.reason : "no point in view"; r.peak = r.bg; return r; }
+  const int n = planetStarsN;
+  const int i = n > 0 ? pickByStars(pf, planetStarOff, n, w, h) : 0;
+  const PointSource& p = pf.points[i < 0 ? 0 : i];
+  r.found = true;
+  r.x = p.x; r.y = p.y;
+  r.diamPx = 2;
+  r.area = p.area;
+  r.peak = (uint8_t)constrain((int)lroundf(pf.bg + p.peak), 0, 255);
+  r.thr = (uint8_t)constrain((int)lroundf(pf.bg + 5 * pf.noise), 0, 255);
+  return r;
+}
+SunResult detectFrame(const uint8_t* img, int w, int h) {
+  if (isPlanet(findBody)) return detectPlanet(img, w, h);
+  if (findBody != SkyBody::MOON) return detectSun(img, w, h, expectedDiamPx());
+  const MoonLimbResult m = fitMoonLimb(img, w, h, expectedDiamPx());
+  SunResult r;
+  r.found = m.found;
+  r.x = m.x; r.y = m.y;
+  r.diamPx = 2 * m.r;
+  r.area = (int)(M_PI * m.r * m.r);
+  r.bg = m.bg; r.peak = m.peak; r.thr = (uint8_t)((m.bg + m.peak) / 2);
+  r.reason = m.reason;
+  return r;
+}
 // The main camera check (MainCam.ino) moves the target while it searches, centres or frames.
 float targetX() { return mcSteering() ? mcTargetX() : cfg.targetX >= 0 ? cfg.targetX : (frameW - 1) / 2.0f; }
 float targetY() { return mcSteering() ? mcTargetY() : cfg.targetY >= 0 ? cfg.targetY : (frameH - 1) / 2.0f; }
@@ -233,8 +386,15 @@ bool targetSet() { return cfg.targetX >= 0 && cfg.targetY >= 0; }
 //   dim / bright: auto exposure is still adjusting (or set exposure by hand if it's off)
 //   nofilter: still saturated at the shortest exposure and no gain. Nearly always means the
 //             solar film is missing or damaged.
+// White all over at the shortest exposure, but a disc of about the right size on a dark sky: the film is on, only a
+// little bright for this lens (real Sun through eclipse film, 22 Dec 2026: 36 to 42 px for 34, sky 3 to 5). Its centre
+// is still good. Without the film the glare is far bigger and the sky isn't dark.
+static bool whiteDiscOk() {
+  return lastSun.found && lastSun.bg < 40 && lastSun.diamPx < 1.3f * expectedDiamPx();
+}
+
 const char* exposureState() {
-  if (lastSun.peak >= 250 && cfg.aec <= 2 && cfg.gain == 0) return "nofilter";
+  if (lastSun.peak >= 250 && cfg.aec <= 2 && cfg.gain == 0) return whiteDiscOk() ? "ok" : "nofilter";
   if (lastSun.peak >= 250) return "bright";
   if (!lastSun.found) return "nosun";
   if (lastSun.peak < 170) return "dim";
@@ -246,7 +406,8 @@ bool canSetTarget(const char** why) {
   if (!camOk) { *why = "camera not working"; return false; }
   if (!lastSun.found) { *why = "no sun in view"; return false; }
   if (lastSun.partial) { *why = "sun is at the edge of the frame"; return false; }
-  if (lastSun.peak >= 250) { *why = "sun overexposed: wait for the exposure to settle"; return false; }
+  if (lastSun.covered) { *why = SUN_COVERED; return false; }
+  if (lastSun.peak >= 250 && strcmp(exposureState(), "ok")) { *why = "sun overexposed: wait for the exposure to settle"; return false; }
   return true;
 }
 
@@ -257,10 +418,22 @@ void loadPrefs() {
   if (prefs.getBytes("cfg", &s, sizeof(s)) == sizeof(s) && s.version == SETTINGS_VERSION) cfg = s;
   Calibration c;
   if (prefs.getBytes("cal", &c, sizeof(c)) == sizeof(c) && c.version == CALIB_VERSION) cal = c;
+  calQ = prefs.getFloat("calq", NAN);
   prefs.end();
 }
-void saveSettings() { prefs.begin("solarfinder", false); prefs.putBytes("cfg", &cfg, sizeof(cfg)); prefs.end(); }
-void saveCalibration() { prefs.begin("solarfinder", false); prefs.putBytes("cal", &cal, sizeof(cal)); prefs.end(); }
+bool nightExpOn = false;             // the Moon's or a planet's own exposure is in use (Camera.ino)
+int dayAec = 100, dayGain = 0;       // the Sun's, kept for when it ends
+void saveSettings() {
+  Settings c = cfg;
+  if (nightExposing()) { c.aec = dayAec; c.gain = dayGain; }  // the Moon's exposure isn't the Sun's
+  prefs.begin("solarfinder", false); prefs.putBytes("cfg", &c, sizeof(c)); prefs.end();
+}
+void saveCalibration() {
+  prefs.begin("solarfinder", false);
+  prefs.putBytes("cal", &cal, sizeof(cal));
+  prefs.putFloat("calq", calQ);
+  prefs.end();
+}
 
 // Camera: Camera.ino
 
@@ -275,10 +448,15 @@ void stopFinder(const char* why) {
   st4.stop();
   if (!strncmp(why, "Stopped", 7)) pcTrackRestore();  // the mount's tracking rate back from Solar (it stays Solar on errors, to keep the Sun)
   pcStop();
+  const bool nightRun = findBody != SkyBody::SUN && mode != Mode::IDLE;
+  findBody = SkyBody::SUN;  // the next look is for the Sun again
+  findBodyDiamAs = 0;
+  nightExposureEnd();
   mode = Mode::IDLE;
   phase = Phase::MEASURE;
   startAfterCal = false;
   logMsg("%s", why);
+  if (nightRun) logMsg("%s", FILM_BACK_ON);
   // Something went wrong (not a stop from a button, or a normal finish): sound it on the case.
   if (strstr(why, "fail") || strstr(why, "lost") || strstr(why, "refused") || strstr(why, "unusable")) alertError();
 }
@@ -341,7 +519,10 @@ void setDecBacklash(uint32_t ms) {
 
 // An RA-only calibration (DEC vector zero) can't be used to drive both axes.
 static bool calHasDec() { return cal.decX != 0 || cal.decY != 0; }
+bool calHalf = false;  // PC and ASIAIR mode: the test slews are measured, the moves not yet
 bool calUsable() {
+  if (pcMode() && calHalf) return false;
+  if (pcMode() && pcAltaz() && isnan(calQ)) return false;  // alt-az: only a calibration that knows its field angle
   return cal.valid && cal.frameW == frameW && cal.drive == pc.drive && (raOnlyActive() || pcMode() || calHasDec());
 }
 
@@ -419,7 +600,7 @@ void beginCentring() {
   centredCount = 0;
   holdSinceMs = 0;
   holdMaxErrPx = 0;
-  lostSince = 0;
+  lostSince = coverSince = coverClearMs = 0;
   jumpReset();
   dc = DriftCheck();
   logMsg("Centring on target (%.1f, %.1f)", targetX(), targetY());
@@ -516,9 +697,10 @@ void calFinish() {
   if (cr.noiseN) {
     calNoisePx = sqrtf(cr.noise2 / cr.noiseN);
     prefs.begin("solarfinder", false); prefs.putFloat("calnoise", calNoisePx); prefs.end();
-    logMsg("Sun's centre jitters %.2f px from frame to frame (seeing).", calNoisePx);
+    logMsg("%s's centre jitters %.2f px from frame to frame (seeing).", bodyUc(), calNoisePx);
   }
   cal.version = CALIB_VERSION;
+  calQ = NAN;  // ST-4: an equatorial mount
   cal.frameW = frameW;
   cal.raX = cr.plusUx[0] * cr.plusRate[0];
   cal.raY = cr.plusUy[0] * cr.plusRate[0];
@@ -557,10 +739,10 @@ void calFinish() {
 }
 
 void calStep(const SunResult& s) {
-  if (!s.found) { stopFinder("Calibration stopped: sun lost"); logMsg("  (%s)", s.reason); return; }
+  if (!s.found) { stopFinderf("Calibration stopped: %s lost", bodyLc()); logMsg("  (%s)", s.reason); return; }
   const float jump = jumpPx(s);
   if (jump > JUMP_PX) {
-    logMsg("Sun jumped %.0f px: the mount was moved. Waiting until it's still, then calibrating again.", jump);
+    logMsg("%s jumped %.0f px: the mount was moved. Waiting until it's still, then calibrating again.", bodyUc(), jump);
     beginWaiting();
     return;
   }
@@ -623,15 +805,55 @@ static uint32_t axisPulse(float plusSec, float plusRate, float minusRate, bool& 
   return ms < MIN_PULSE_MS ? 0 : (uint32_t)ms;
 }
 
+// ASIAIR mode: one command with no answer is a blip on the WiFi (22 Dec 2026), not a reason to stop holding.
+static uint8_t airMissed = 0;
+static bool airMissRetry() {
+  if (!airMode() || ++airMissed > 5) { airMissed = 0; return false; }
+  logMsg("No answer from the ASIAIR (%u of 5): trying again.", airMissed);
+  jumpReset();
+  dc = DriftCheck();
+  waitMs(2000);
+  return true;
+}
+
 void centreStep(const SunResult& s) {
   const uint32_t now = millis();
-  if (!s.found) {
-    if (!lostSince) { lostSince = now; logMsg("Sun not detected (%s). Waiting…", s.reason); }
-    if (now - lostSince > cfg.lostTimeoutMs) { stopFinder("Sun lost for too long. Stopped."); return; }
+  // The ASIAIR flipping or slewing the mount: keep off until it's done. Asked at once if the Sun vanished or jumped.
+  if (pcMode() && airYield(s, (!s.found && !lostSince) || jumpPx(s) > JUMP_PX)) {
+    lostSince = 0;
+    centredCount = 0;
+    jumpReset();
+    if (mode == Mode::CENTRING && airYielding()) waitMs(500);
+    return;
+  }
+  // Behind branches or a cloud's edge: its centre can't be told, so leave the mount alone until it can.
+  if (s.covered && !s.sure) {
+    if (!coverSince) { coverSince = max(1UL, (unsigned long)now); logMsg("Something is in front of the Sun (branches or cloud?): waiting for it to clear. The mount keeps tracking."); }
+    coverClearMs = 0;
+    lostSince = 0;
+    centredCount = 0;
+    slewErrBefore = -1;
+    jumpReset();
+    dc = DriftCheck();
+    if (now - coverSince > COVER_MAX_MS) { stopFinder("Something has been in front of the Sun for 20 minutes. Stopped."); return; }
     waitMs(1000);
     return;
   }
-  if (lostSince) { logMsg("Sun back in view."); lostSince = 0; }
+  if (coverSince && s.found) {
+    if (!coverClearMs) coverClearMs = max(1UL, (unsigned long)now);
+    if (now - coverClearMs > 15000) { coverSince = 0; logMsg("The Sun is clear again: carrying on."); }
+  }
+  if (!s.found) {
+    coverClearMs = 0;
+    if (!lostSince) { lostSince = now; logMsg("%s not detected (%s). Waiting…", bodyUc(), s.reason); }
+    if (coverSince) {  // behind something it was already passing: the same patience
+      jumpReset();
+      if (now - coverSince > COVER_MAX_MS) { stopFinder("Something has been in front of the Sun for 20 minutes. Stopped."); return; }
+    } else if (now - lostSince > cfg.lostTimeoutMs) { stopFinderf("%s lost for too long. Stopped.", bodyUc()); return; }
+    waitMs(1000);
+    return;
+  }
+  if (lostSince) { logMsg("%s back in view.", bodyUc()); lostSince = 0; }
 
   const float jump = jumpPx(s);
   if (jump > JUMP_PX) {
@@ -639,12 +861,12 @@ void centreStep(const SunResult& s) {
     // calibration used after a meridian flip, say), not someone else moving the mount.
     const float mx = s.x - jc.x, my = s.y - jc.y, pl = sqrtf(jc.px * jc.px + jc.py * jc.py);
     if (pl > 2 && mx * jc.px + my * jc.py < 0) {
-      logMsg("The sun moved the wrong way: the calibration doesn't match (meridian flip?). Calibrating again.");
+      logMsg("%s moved the wrong way: the calibration doesn't match (meridian flip?). Calibrating again.", bodyTheUc());
       st4.stop();
       beginCalibration(true);
       return;
     }
-    logMsg("Sun jumped %.0f px: the mount was moved. Waiting until it's still.", jump);
+    logMsg("%s jumped %.0f px: the mount was moved. Waiting until it's still.", bodyUc(), jump);
     beginWaiting();
     return;
   }
@@ -661,9 +883,9 @@ void centreStep(const SunResult& s) {
     if (e2 >= WRONGWAY_MIN_PX * WRONGWAY_MIN_PX && e2 >= 2 * dc.k * noise * noise) {
       const float share = (dc.ax * dc.ex + dc.ay * dc.ey) / e2;  // 1 = moved as pushed, -1 = the opposite way
       dc = DriftCheck();
-      if (share < WRONGWAY_RATIO && (!pcMode() || !pcHasPier())) {  // PC mode with a side of pier: pcCheckPier()
-        logMsg("The sun moved the wrong way (%.0f%% of the way it was pushed): the calibration doesn't match "
-               "(meridian flip?). Calibrating again.", share * 100);
+      if (share < WRONGWAY_RATIO && (!pcMode() || !pcHasPier() || airMode())) {  // PC mode with a side of pier: pcCheckPier()
+        logMsg("%s moved the wrong way (%.0f%% of the way it was pushed): the calibration doesn't match "
+               "(meridian flip?). Calibrating again.", bodyTheUc(), share * 100);
         st4.stop();
         beginCalibration(true);
         return;
@@ -672,6 +894,7 @@ void centreStep(const SunResult& s) {
   }
   jumpAnchor(s);
   if (pcMode() && (pcCheckPier() || pcCheckTracking())) return;
+  if (pcMode()) pcFieldRotate();  // alt-az: turn the calibration with the field
 
   float ex = targetX() - s.x, ey = targetY() - s.y;
   lastErrPx = sqrtf(ex * ex + ey * ey);
@@ -681,8 +904,8 @@ void centreStep(const SunResult& s) {
     const float before = slewErrBefore;
     slewErrBefore = -1;
     if (pcMode() && lastErrPx > before * 1.3f + 2.0f) {
-      logMsg("The sun moved the wrong way after a centring slew (%.0f px off, was %.0f): the calibration doesn't match "
-             "(meridian flip?). Calibrating again.", lastErrPx, before);
+      logMsg("%s moved the wrong way after a centring slew (%.0f px off, was %.0f): the calibration doesn't match "
+             "(meridian flip?). Calibrating again.", bodyTheUc(), lastErrPx, before);
       beginCalibration(true);
       return;
     }
@@ -708,6 +931,7 @@ void centreStep(const SunResult& s) {
     centredCount++;
     if (centredCount == 2 && !holdSinceMs) { holdSinceMs = max(1UL, (unsigned long)now); holdMaxErrPx = lastErrPx; }
     if (centredCount == 2) logMsg("Centred: error %.2f px (%.0f arcsec).", lastErrPx, lastErrPx * arcsecPerPx());
+    if (isPlanet(findBody) && centredCount >= 2) { planetCentred(); return; }  // planets aren't held (too small)
     if (!cfg.hold && centredCount >= 2) { stopFinder("Centred. Stopped (hold is off)."); return; }
     waitMs(cfg.guideEveryMs);
     return;
@@ -744,9 +968,10 @@ void centreStep(const SunResult& s) {
 
   bool any = false;
   if (raMs) {
-    if (!drivePulse(raMinus ? St4::RA_MINUS : St4::RA_PLUS, raMs)) { stopFinder("RA pulse refused. Stopped."); return; }
+    if (!drivePulse(raMinus ? St4::RA_MINUS : St4::RA_PLUS, raMs)) { if (airMissRetry()) return; stopFinder("RA pulse refused. Stopped."); return; }
     // Expected move, for the jump check: the "+" vector, reversed and at the "-" speed for a "-" pulse.
     const float k = raMinus ? -(raRate > 0 ? cal.raMinusRate / raRate : 1) : 1;
+    airMissed = 0;
     jc.px += cal.raX * k * raMs / 1000.0f; jc.py += cal.raY * k * raMs / 1000.0f;
     any = true;
   }
@@ -759,16 +984,18 @@ void centreStep(const SunResult& s) {
       if (decMs + decExtra > st4.maxPulseMs()) decExtra = st4.maxPulseMs() - min(decMs, st4.maxPulseMs());  // longer is refused
     }
     decLastDir = dir;
-    if (!drivePulse(decMinus ? St4::DEC_MINUS : St4::DEC_PLUS, decMs + decExtra)) { stopFinder("DEC pulse refused. Stopped."); return; }
+    if (!drivePulse(decMinus ? St4::DEC_MINUS : St4::DEC_PLUS, decMs + decExtra)) { if (airMissRetry()) return; stopFinder("DEC pulse refused. Stopped."); return; }
     const float k = decMinus ? -(decRate > 0 ? cal.decMinusRate / decRate : 1) : 1;
+    airMissed = 0;
     jc.px += cal.decX * k * decMs / 1000.0f; jc.py += cal.decY * k * decMs / 1000.0f;
     any = true;
   }
   char extra[40] = "";
   if (decExtra) snprintf(extra, sizeof(extra), " + %lu backlash", (unsigned long)decExtra);
+  char edge[24] = "";
+  if (s.partial) snprintf(edge, sizeof(edge), " (%s at frame edge)", bodyLc());
   logMsg("Error %.2f px (%.1f arcmin): RA%c %lu ms, DEC%c %lu ms%s%s", lastErrPx, lastErrPx * arcsecPerPx() / 60,
-       raMinus ? '-' : '+', (unsigned long)raMs, decMinus ? '-' : '+', (unsigned long)decMs, extra,
-       s.partial ? " (sun at frame edge)" : "");
+       raMinus ? '-' : '+', (unsigned long)raMs, decMinus ? '-' : '+', (unsigned long)decMs, extra, edge);
   if (any) phase = Phase::WAIT_PULSE;
   else waitMs(cfg.guideEveryMs);
 }
@@ -776,6 +1003,33 @@ void centreStep(const SunResult& s) {
 void startFinder() {
   if (tc.active) return;
   if (!camOk) { logMsg("Can't start: camera not working."); return; }
+  askedBody = nextBody;
+  findBody = nextBody;  // what this run looks for (the Sun unless a night mode was asked for)
+  nextBody = SkyBody::SUN;
+  if (findBody != SkyBody::SUN) {
+    // A night body: GoTo mounts only (PC, ASIAIR, INDI), always found afresh (lastSun is the Sun's detector's).
+    if (!pcMode()) { logMsg("Can't find the %s: it needs a GoTo mount (PC, ASIAIR or INDI mode).", skyBodyName(findBody)); findBody = SkyBody::SUN; return; }
+    if (findBody != SkyBody::MOON && !planetsReady) { logMsg("Can't find %s yet: planets wait for the night camera test.", skyBodyName(findBody)); findBody = SkyBody::SUN; return; }
+    setFiltersOff(true);
+    mcNightRun();
+    planetStarsN = 0;
+    autoDone = true;
+    autoSkip = false;
+    lastStopWhy[0] = 0;
+    lastSun = SunResult();
+    nightExposureBegin();
+    pcFind();
+    return;
+  }
+  if (filtersOff) {
+    stopFinder("The finder was last used at night, with the solar filters off. Fit both, then press Find the Sun on the page.");
+    return;
+  }
+  if (filmCheck) {  // off by default (FilmCheck.h)
+    char why[160];
+    const SunResult f = captureAndAnalyse(true);  // a fresh frame: the sky as it is now
+    if (filmRefusal(true, sunAltNow(), f.bg, why, sizeof(why))) { logMsg("Can't start: %s", why); return; }
+  }
   if (!strcmp(exposureState(), "nofilter")) {
     logMsg("Can't start: overexposed even at the shortest exposure. Check the solar filters first.");
     return;
@@ -787,9 +1041,14 @@ void startFinder() {
   if (pcMode()) {
     // PC mode: find the sun if it isn't in view (also for the first-time setup), else carry on.
     // With no target saved yet the finder holds the Sun in the middle of its picture.
-    if (!lastSun.found) pcFind();
-    else if (!calUsable()) pcBeginCal(true);
-    else beginCentring();
+    if (!lastSun.found) { pcFind(); return; }
+    // The Sun is in view, so nothing has asked the mount yet: after a restart, with the calibration saved, the finder
+    // would start holding with no link and no address (22 Dec 2026: ASIAIR at 0.0.0.0, page frozen by the retries).
+    if (!pcLinked()) { stopFinder("Can't start: the mount isn't connected."); logMsg("  %s", pcError()); return; }
+    if (!calUsable()) { pcBeginCal(true); return; }
+    if (pcSideChanged()) { logMsg("The scope is on the other side of the mount since the last calibration: calibrating again."); pcBeginCal(true); return; }
+    if (airMode()) airTrackSolar();
+    beginCentring();
     return;
   }
   // ST-4: wait for the sun to be in view and still (a GoTo may still be running), then take over.
@@ -806,8 +1065,20 @@ void calibrateNow(bool thenCentre) {
   beginCalibration(thenCentre && targetSet());
 }
 
+// Calibrating with something in front of the Sun would learn the wrong moves: stop, and say so.
+static bool calCovered(const SunResult& s) {
+  static uint32_t seen = 0;
+  static int n = 0;
+  if (!s.covered || s.sure) { n = 0; return false; }
+  if (frameSeq != seen) { seen = frameSeq; n++; }
+  if (n < 3) return false;  // one odd picture isn't it
+  n = 0;
+  stopFinder("Calibration stopped: something is in front of the Sun (branches or cloud?). Press Find the Sun again when it's clear.");
+  return true;
+}
 void updateFinder() {
   const uint32_t now = millis();
+  if (mode == Mode::CALIBRATING && findBody == SkyBody::SUN && calCovered(lastSun)) return;
   if (mode == Mode::FINDING || (mode == Mode::CALIBRATING && pcMode())) { pcUpdate(); return; }
   if (mode == Mode::WAITING) { waitStep(); return; }
   if (mode == Mode::CALIBRATING || mode == Mode::CENTRING) {
@@ -827,6 +1098,7 @@ void updateFinder() {
       phase = Phase::MEASURE;
     }
     SunResult s = captureAndAnalyse(true);
+    if (mode == Mode::CALIBRATING && calCovered(s)) return;
     if (mode == Mode::CALIBRATING) calStep(s);
     else centreStep(s);
     return;
@@ -922,9 +1194,13 @@ const char* stateText() {
   switch (mode) {
     case Mode::ERROR: return "ERROR";
     case Mode::WAITING: return !wt.seen ? "WAITING (get the sun into view)" : "SUN FOUND (stop the GoTo; taking over when still)";
-    case Mode::FINDING: return pcSpiralIndex() ? "SEARCHING FOR THE SUN" : "SLEWING TO THE SUN";
+    case Mode::FINDING: {
+      static char b[40];
+      snprintf(b, sizeof(b), "%s %s", pcSpiralIndex() ? "SEARCHING FOR" : "SLEWING TO", findBody == SkyBody::SUN ? "THE SUN" : findBody == SkyBody::MOON ? "THE MOON" : bodyUc());
+      return b;
+    }
     case Mode::CALIBRATING: return "CALIBRATING";
-    case Mode::CENTRING: return centredCount >= 2 ? "HOLDING (centred)" : "CENTRING";
+    case Mode::CENTRING: return coverWaiting() ? "WAITING (something is in front of the Sun)" : airYielding() ? "WAITING FOR THE MOUNT (the ASIAIR is moving it)" : centredCount >= 2 ? "HOLDING (centred)" : "CENTRING";
     default: return "IDLE";
   }
 }
@@ -939,7 +1215,7 @@ const char* modeName() {
   }
 }
 
-void handleRoot() { server.send_P(200, "text/html; charset=utf-8", PAGE_HTML); }
+void handleRoot() { server.sendPage("text/html; charset=utf-8", PAGE_HTML, sizeof(PAGE_HTML) - 1); }
 
 void handleStatus() {
   const float k = arcsecPerPx() / SIDEREAL_ARCSEC_PER_S;
@@ -953,14 +1229,14 @@ void handleStatus() {
   char b[1300];
   snprintf(b, sizeof(b),
            "{\"mode\":\"%s\",\"camOk\":%s,\"w\":%d,\"h\":%d,\"frame\":%lu,"
-           "\"sun\":{\"found\":%s,\"partial\":%s,\"x\":%.2f,\"y\":%.2f,\"d\":%.1f,\"peak\":%u,\"bg\":%u},"
+           "\"sun\":{\"found\":%s,\"partial\":%s,\"covered\":%d,\"x\":%.2f,\"y\":%.2f,\"d\":%.1f,\"peak\":%u,\"bg\":%u},"
            "\"target\":{\"x\":%.2f,\"y\":%.2f},\"errPx\":%.2f,\"errArcmin\":%.2f,\"arcsecPerPx\":%.1f,\"expDiam\":%.1f,"
            "\"sharp\":%d,\"deadzone\":%.2f,\"cal\":{\"valid\":%s,\"raSid\":%.3f,\"decSid\":%.3f},"
            "\"cfg\":{\"aec\":%d,\"gain\":%d,\"autoexp\":%d,\"hold\":%d,\"deadzone\":%.2f,\"aggr\":%.2f,"
            "\"settle\":%lu,\"focal\":%.1f,\"caltarget\":%.1f,\"disp\":%d,\"dflip\":%d},\"fw\":\"%s\",\"targetSet\":%s,\"exp\":\"%s\","
            "\"screen\":%s,\"capturing\":%s,",
            modeName(), camOk ? "true" : "false", frameW, frameH, (unsigned long)frameSeq,
-           lastSun.found ? "true" : "false", lastSun.partial ? "true" : "false", lastSun.x, lastSun.y,
+           lastSun.found ? "true" : "false", lastSun.partial ? "true" : "false", coverWaiting() || (lastSun.covered && !lastSun.sure) ? 2 : lastSun.covered ? 1 : 0, lastSun.x, lastSun.y,
            lastSun.diamPx, lastSun.peak, lastSun.bg, targetX(), targetY(), errPx, errPx * arcsecPerPx() / 60,
            arcsecPerPx(), expectedDiamPx(), lastSharpness, cfg.deadzonePx, cal.valid ? "true" : "false", raRate * k, decRate * k,
            cfg.aec, cfg.gain, cfg.autoExp ? 1 : 0, cfg.hold ? 1 : 0, cfg.deadzonePx, cfg.aggression,
@@ -994,6 +1270,11 @@ void handleStatus() {
   out += ",\"camMs\":{\"get\":"; out += String(camGetMs, 1); out += ",\"detect\":"; out += String(camDetMs, 1);
   out += ",\"sharp\":"; out += String(camSharpMs, 1); out += "}";
   out += ",\"raOnly\":"; out += raOnly ? "true" : "false";
+  out += ",\"body\":"; jsonStr(out, skyBodyName(findBody));
+  out += ",\"filtersOff\":"; out += filtersOff ? "true" : "false";
+  out += ",\"nightMoves\":"; out += nightMoves ? "true" : "false";
+  out += ",\"nightTest\":"; out += NIGHT_TEST ? "true" : "false";
+  out += ",\"filmCheck\":"; out += filmCheck ? "true" : "false";
   out += ",\"visual\":"; out += visualUse ? "true" : "false";
   out += ",\"voice\":"; voiceStatusJson(out);
   out += ",\"relay\":"; jsonStr(out, relaySetting());
@@ -1019,12 +1300,14 @@ void handleStatus() {
   out += ",\"frameSizes\":[";
   for (int i = 0; i < (psramFound() ? FRAME_OPTION_N : 1); i++) { if (i) out += ','; jsonStr(out, FRAME_OPTIONS[i].name); }
   out += "],";
-  out += "\"stateText\":"; jsonStr(out, stateText());
+  out += "\"busy\":"; jsonStr(out, webDoing[0] ? webDoing : webTodoN ? webTodo[0] : "");
+  out += ",\"stateText\":"; jsonStr(out, stateText());
   out += ",\"hint\":";
   if (!camOk) jsonStr(out, camError);
   else if (!strcmp(exposureState(), "nofilter"))
     jsonStr(out, "Still overexposed at the shortest exposure. CHECK THE SOLAR FILTER: it may be missing or damaged.");
   else if (!lastSun.found) jsonStr(out, lastSun.reason);
+  else if (lastSun.covered) jsonStr(out, "Something is in front of the Sun");
   else if (lastSun.partial) jsonStr(out, "Sun is at the edge of the frame");
   else jsonStr(out, "");
   out += ",\"log\":[";
@@ -1108,22 +1391,63 @@ void handleScreen() {
   server.sendContent((const char*)b, 1024);
 }
 
+// Told to the page while the finder is in the middle of something with the mount: it tries again by itself.
+static void webBusyReply() { server.sendHeader("Retry-After", "1"); server.send(503, "text/plain", "busy"); }
+template <void (*H)()> static void whenFree() { if (webNested()) webBusyReply(); else H(); }
+
+// The commands noted by handleCmd(), done from the loop so the page is answered meanwhile.
+void webTodoRun() {
+  while (webTodoN) {
+    strlcpy(webDoing, webTodo[0], sizeof(webDoing));
+    const SkyBody b = webTodoBody[0];
+    webTodoN--;
+    for (int i = 0; i < webTodoN; i++) { memcpy(webTodo[i], webTodo[i + 1], sizeof(webTodo[0])); webTodoBody[i] = webTodoBody[i + 1]; }
+    if (!strcmp(webDoing, "start")) {
+      if (mode == Mode::IDLE) { nextBody = b; startFinder(); }
+    } else if (!strcmp(webDoing, "stop")) {
+      stopAsked = false;
+      if (tc.active) { tc.active = false; logMsg("Set target cancelled."); }
+      if (autoWaiting()) { autoSkip = true; logMsg("Start by itself: skipped until the finder restarts (Find the Sun still works)."); }
+      stopFinder("Stopped.");
+    } else if (!strcmp(webDoing, "calibrate")) calibrateNow(false);
+    else if (!strcmp(webDoing, "pctest")) pcTest();
+    webDoing[0] = 0;
+  }
+  stopAsked = false;
+}
+
 void handleCmd() {
   const String c = server.arg("do");
+  // The main camera check, framing and the target are the Sun's: not during a Moon or planet run.
+  if (findBody != SkyBody::SUN && (c.startsWith("mc") || c.startsWith("frame") || c == "settarget" || c == "calibrate")) {
+    logMsg("Not while the finder is on %s: that's for the Sun.", bodyThe());
+    server.send(200, "text/plain", "ok");
+    return;
+  }
+  if (webNested() && c != "start" && c != "stop" && c != "calibrate" && c != "time" && c != "safetyok") { webBusyReply(); return; }
   if (c == "start") {
+    SkyBody nextBody = SkyBody::SUN;  // noted with the command: the global one is set when it's done
+    if (server.arg("filters") == "1") setFiltersOff(false);  // both ticked on the page
+    if (server.hasArg("body") && !skyBodyFromName(server.arg("body").c_str(), &nextBody)) {
+      logMsg("Can't start: no such body \"%s\".", server.arg("body").c_str());
+      server.send(200, "text/plain", "ok");
+      return;
+    }
     findPressedMs = max(1UL, (unsigned long)millis());
     lastStopWhy[0] = 0;
-    if (mode == Mode::IDLE) startFinder();
+    webNote("start", nextBody);
   } else if (c == "stop") {
-    if (tc.active) { tc.active = false; logMsg("Set target cancelled."); }
-    if (autoWaiting()) { autoSkip = true; logMsg("Start by itself: skipped until the finder restarts (Find the Sun still works)."); }
-    stopFinder("Stopped.");
+    if (!(webNested() && !strcmp(webDoing, "stop"))) {  // pressed again while it's stopping: already on it
+      webTodoN = 0;  // whatever was still to do
+      stopAsked = true;
+      webNote("stop", SkyBody::SUN);
+    }
   } else if (c == "calibrate") {
-    calibrateNow(false);
+    webNote("calibrate", SkyBody::SUN);
   } else if (c == "settarget") {
     if (!tc.active) beginTargetCapture(0);  // from the phone: no countdown, just the 2 s average
   } else if (c == "pctest") {
-    pcTest();  // PC mode connection test: logs the mount and the sun's position
+    webNote("pctest", SkyBody::SUN);  // PC mode connection test: logs the mount and the sun's position
   } else if (c == "time") {
     pcSetTime(server.arg("t").toDouble() / 1000.0);  // the phone's clock, in case the PC's can't be read
     server.send(200, "text/plain", "ok");
@@ -1157,8 +1481,11 @@ void handleCmd() {
   } else if (c == "autostart") {
     autoSkip = false;
     setAutoStart(server.arg("on") == "1");
+  } else if (c == "mcautoon" || c == "mcautooff") {
+    setMcAuto(c == "mcautoon");
   } else if (c == "resettarget") {
     mcCancel();
+    mcSetFramed(false);
     cfg.targetX = cfg.targetY = -1; saveSettings();
     setAutoStart(false);
     logMsg("Target cleared. Press Find the Sun to do the first-time setup again.");
@@ -1219,6 +1546,8 @@ void handleSet() {
   if (server.hasArg("disp"))      panelConfigure(server.arg("disp").toInt(), panelFlip());
   if (server.hasArg("dflip"))     panelConfigure(panelType(), server.arg("dflip").toInt() != 0);
   if (server.hasArg("raonly"))    setRaOnly(server.arg("raonly").toInt() != 0);
+  if (server.hasArg("nightmoves")) setNightMoves(server.arg("nightmoves").toInt() != 0);
+  if (server.hasArg("filmcheck")) setFilmCheck(server.arg("filmcheck").toInt() != 0);
   if (server.hasArg("use"))       setVisual(server.arg("use").toInt() != 0);
   if (server.hasArg("voice"))     setVoice(server.arg("voice").toInt() != 0);
   if (server.hasArg("relay"))     setRelay(server.arg("relay").c_str());
@@ -1243,6 +1572,9 @@ static bool updating = false;
 
 void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
+  static bool refused = false;  // sent while the finder is talking to the mount: not now (handleUpdateDone says so)
+  if (up.status == UPLOAD_FILE_START) refused = webNested();
+  if (refused) return;
   if (up.status == UPLOAD_FILE_START) {
     stopFinder("Firmware update: receiving...");
     st4.setInhibit(true);
@@ -1263,6 +1595,7 @@ void handleUpdateUpload() {
 }
 
 void handleUpdateDone() {
+  if (webNested()) { server.send(503, "text/plain", "The finder is busy with the mount. Press Stop, then try the update again."); return; }
   const bool ok = updating && Update.isFinished() && !Update.hasError();
   updating = false;
   if (!ok) {
@@ -1294,7 +1627,7 @@ static void printBase64(const uint8_t* d, size_t n) {
     line[pos++] = tbl[(v >> 12) & 63];
     line[pos++] = i + 1 < n ? tbl[(v >> 6) & 63] : '=';
     line[pos++] = i + 2 < n ? tbl[v & 63] : '=';
-    if (pos >= 76) { line[pos] = 0; Serial.println(line); pos = 0; server.handleClient(); }
+    if (pos >= 76) { line[pos] = 0; Serial.println(line); pos = 0; webServe(); }
   }
   if (pos) { line[pos] = 0; Serial.println(line); }
 }
@@ -1304,6 +1637,7 @@ void handleSerial() {
   if (!serialOn) return;
   while (Serial.available()) {
     const char c = Serial.read();
+    if (improvFeed((uint8_t)c)) { if (improvHeader()) buf = ""; continue; }  // WiFi setup over USB (Improv.ino)
     if (c != '\n' && c != '\r') { if (buf.length() < 80) buf += c; continue; }
     String line = buf;
     buf = "";
@@ -1317,6 +1651,9 @@ void handleSerial() {
       Serial.printf("heat: cam %d, ps %d (-1 automatic)\n", heatCam, heatPs);
       continue;
     }
+#if NIGHT_TEST
+    if (line.startsWith("night")) { Serial.printf("NIGHT %s\n", nightCmd(line.substring(5)).c_str()); continue; }
+#endif
     if (line.startsWith("say ")) { voiceSayNow(line.substring(4).toInt()); Serial.println("ok"); continue; }
     if (line.startsWith("vol ")) { setVoiceVol(line.substring(4).toInt()); Serial.println("ok"); continue; }
     if (line.startsWith("subtest ")) {
@@ -1417,10 +1754,14 @@ void setup() {
   loadPrefs();
   loadFrameOption();
   loadRaOnly();
+  loadNightMoves();
+  loadFiltersOff();
+  loadFilmCheck();
   loadVisual();
   loadVoice();
   loadRelay();
   loadAirKey();
+  loadMcAuto();
   loadAutoStart();
   followLoad();
   loadDecBacklash();
@@ -1454,9 +1795,13 @@ void setup() {
   server.on("/mainsub", HTTP_GET, handleMainSub);  // the main camera's last sub, small (MainCam.ino)
   server.on("/screen", HTTP_GET, handleScreen);
   server.on("/cmd", HTTP_ANY, handleCmd);
-  server.on("/set", HTTP_ANY, handleSet);
-  server.on("/airkey", HTTP_POST, handleAirKey);
-  server.on("/scan", HTTP_ANY, handleScan);  // WiFi networks and ASIAIRs for the mount step (Scan.ino)
+  server.on("/set", HTTP_ANY, whenFree<handleSet>);
+#if NIGHT_TEST
+  server.on("/night", HTTP_ANY, whenFree<handleNight>);   // night bench test (NightBench.ino)
+  server.on("/raw.pgm", HTTP_GET, handleRawPgm);
+#endif
+  server.on("/airkey", HTTP_POST, whenFree<handleAirKey>);
+  server.on("/scan", HTTP_ANY, whenFree<handleScan>);  // WiFi networks and ASIAIRs for the mount step (Scan.ino)
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.onNotFound([] {
     if (dnsCaptive == 1) {  // setting up: send the phone's internet check (or any other address) to the page
@@ -1507,16 +1852,21 @@ void loop() {
   dnsUpdate();
   pcWifiKeep();
   apDns.processNextRequest();
+  webDepth = 1;
   server.handleClient();
+  webDepth = 0;
+  webTodoRun();
   cameraPoll();
   pcService();
   scanUpdate();
   controlsUpdate();
   handleSerial();
+  improvUpdate();
   updateTargetCapture();
   if (mode != Mode::ERROR) updateFinder();  // while setting the target the mode is IDLE: preview only
   mcUpdate();
   followUpdate();
+  planetStarsUpdate();
   camRelaxUpdate();
   autoStartUpdate();
   panelUpdate();

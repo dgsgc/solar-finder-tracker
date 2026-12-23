@@ -51,6 +51,39 @@ Needs the Arduino IDE, whose arduino-cli merges the sketch's .ino files the same
   - Find the Sun pressed after that overrides it (`pc-power-cut-override`);
   - a note 40 min old (past the 30 min window): the usual GoTo (`pc-later`); Stop clears the note (`pc-stop-clears`).
 
+## Results, 18 Dec 2026: alt-az mounts, 89 of 89 pass (6 new)
+**The pretend alt-az mount** (`W.altaz`): the camera sits on the azimuth and altitude axes, so against RA and Dec the picture turns by the parallactic angle at where the mount points (worked out in `sim_main.cpp` on its own, not with the firmware's `SunPos.h`). The driver answers AlignmentMode 0 and has no side of pier; guide pulses and slews are in RA and Dec (the driver converts them); MoveAxis moves azimuth (axis 0) and altitude (axis 1).
+- `pc-altaz`: near London, midsummer, 3 h over noon (the field turns about 45°): holds 0.31′ RMS, no recalibration.
+- `pc-altaz-high`: latitude 35°, midsummer, the Sun up to 78° (the field turns over 100° in 3 h): 0.26′ RMS. **With the mount set to Equatorial** (the old behaviour) the same run drifted up to 49′ off and recalibrated ("wrong way"). Near London the old behaviour still held: the centring loop copes with a calibration 45° out.
+- `pc-altaz-mirror`: camera mirrored (a diagonal), high Sun: 0.34′ RMS. With the turn deliberately reversed in the firmware, this and `pc-altaz-high` fail (up to 50′), so the scenarios do check the direction.
+- `pc-altaz-moveaxis`: guide pulses refused, holds with azimuth and altitude moves, high Sun: 0.39′ RMS.
+- `pc-altaz-page`: no AlignmentMode from the driver, Mount type set to Alt-az on the page.
+- `indi-altaz`: INDI, Mount type set on the page.
+
+## Moon and planets in the main build (22 Dec 2026): 127 of 127 pass
+New: `pc-moon-dim`, `pc-moon-bright` and `air-jupiter-dim` make the pretend camera's brightness follow the exposure
+and gain (`W.needExp`), so the finder has to set them, and check the Sun's exposure is put back on Stop.
+`pc-moon-altaz` holds the Moon on an alt-az mount. `pc-moon-then-sun` checks the Sun is refused until the filters are
+confirmed. The simulator builds with `NIGHT_TEST=0`; the planet scenarios turn planets on themselves.
+
+## The Moon add-on (14 Dec 2026)
+Five scenarios with the Moon (17 Dec 2026, 19:00 UTC, 55% lit, 41° up): the pretend camera draws the partly lit Moon
+where the mount points, and the finder is started as `/cmd?do=start&body=moon` would. `pc-moon` (Lunar tracking) and
+`pc-moon-sidereal` (a mount with no Lunar rate: the corrections keep up with the Moon's own motion) find, calibrate on
+the Moon and hold it at 0.3–0.4′ RMS; `air-moon` holds at about 0.5′ RMS with Lunar set; `air-moon-stop` puts the
+tracking back to Sidereal on Stop and the finder back on the Sun; `pc-moon-night-off` refuses with night moves off.
+
+## Planets and the film check (15 Dec 2026)
+Planet scenarios turn off the planets-wait gate (`planetsReady`), which stays on in the firmware. The pretend
+camera draws a night sky: the planet and every catalogue star to mag 4.5 (`StarPos.h`) as blurred points where
+they really are. `pc-mars` (Mars 1.35° from Regulus, 13 May 2027 22:00 UTC) and `air-jupiter` find, calibrate,
+centre and stop with "… centred: start capturing"; the check is that the planet ends within 1.5 px of the target
+and the finder has stopped. `pc-mars-bright-star` knocks the mount, makes the stars three times brighter (Regulus
+then outshines Mars) and finds again: it must still end on Mars. `pc-planet-gate` asks for Jupiter with the gate
+on and must be refused. Film scenarios turn the film check on: `pc-film-on` (dark daytime sky) runs as usual,
+`pc-film-off` (bright sky, level 140) is refused before any move, `pc-moon-film` isn't refused at night and logs
+the reminder to put the film back on when stopped.
+
 ## Results, 6 Dec 2026: 48 of 48 pass (16 ST-4, 19 PC mode, 8 ASIAIR mode, 5 INDI mode)
 **INDI mode** (added later on 6 Dec): a pretend INDI server on port 7624 (`simIndiHandle`), on the same pretend mount, behaving as INDI's own telescope simulator did when checked with `tools/indi_check.cpp`: the mount's properties appear once its driver is connected, the coordinates are pushed every second and go Busy during a slew, and "east" pulses go the opposite way to ASCOM's ("north" too, on pier west). `indi-basic` centres in 4 minutes and holds at 0.17′ RMS, after the pulse check finds both reversals; `indi-flip` recalibrates after a flip; `indi-no-pulses` holds with motion at the slowest slew rate; `indi-no-site` and `indi-no-server` stop with clear messages.
 

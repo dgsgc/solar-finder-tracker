@@ -3,8 +3,8 @@
 
     python3 page_preview.py [--port 8765]
 then open http://localhost:8765/ (the phone page) or http://localhost:8765/tft (the box's screen mockups). Pick a scene with http://localhost:8765/mock?scene=NAME
-(setup, idle, waiting, found, calibrating, centring, holding, finding, nofilter, error, mountbad, relocating, stopped,
-pc, asiair, indi, st4; the main camera check: mcair, mcsub, mcoffer, mcsearch, mccentre, mcask, mcfail, framing).
+(branch, branchpart, connecting, wifirefused, moon, moonhold, jupiterdone, moonrefused, filtersoff, setup, idle, waiting, found, calibrating, centring, holding, finding, nofilter, error, mountbad, relocating, stopped,
+pc, asiair, indi, st4; first-time setup: joined, linked, setupfind, setupcal; the main camera check: mcair, mcsub, mcoffer, mcsearch, mccentre, mcask, mcfail, framing).
 The pretend finder is the phone-only S3 build on an ASIAIR (no relays, screen or case button); waiting, found and st4 are the ST-4 add-on route.
 The page's own buttons also move between scenes roughly as the finder would.
 Needs Pillow for the pretend live view (pip install pillow); without it the picture stays black.
@@ -28,12 +28,12 @@ BASE = {
     "cfg": {"aec": 40, "gain": 0, "autoexp": 1, "hold": 1, "deadzone": 1.5, "aggr": 0.6, "settle": 800,
             "focal": 16.0, "caltarget": 15.0, "disp": 0, "dflip": 0},
     "fw": "Dec  2 2026 10:00:00", "targetSet": True, "exp": "ok", "screen": False, "capturing": False,
-    "pc": {"drive": 2, "ssid": "ASIAIR_1234", "passSet": True, "host": "", "port": 4400, "dev": -1,
+    "pc": {"drive": 2, "ssid": "ASIAIR_1234", "passSet": True, "host": "", "port": 4400, "dev": -1, "mountType": 0, "altaz": False,
            "sta": "joined, 10.0.0.23", "link": "connected to 10.0.0.1:4400 (device 0)", "err": "", "search": -1,
            "relocating": False, "relocPct": -1},
     "hw": {"st4": False, "screen": False, "button": False},
     "wait": {"seen": False, "stillS": 0}, "heap": 74210, "sensor": "OV2640", "largest": 34804,
-    "board": "ESP32-S3", "psram": True, "camCore": True, "raOnly": False, "visual": False, "useSet": False, "voice": {"hw": True, "on": False, "vol": 22}, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "safety": False, "autoStart": False, "autoNote": "", "autoWait": False, "decBl": 2500, "frameSize": 1,
+    "board": "ESP32-S3", "psram": True, "camCore": True, "raOnly": False, "visual": False, "useSet": False, "voice": {"hw": True, "on": False, "vol": 22}, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "body": "Sun", "nightTest": True, "nightMoves": False, "filtersOff": False, "safety": False, "autoStart": False, "autoNote": "", "autoWait": False, "decBl": 2500, "frameSize": 1,
     "frameSizes": ["320x240", "640x480", "800x600", "1024x768", "1280x1024"],
     "stateText": "IDLE", "hint": "", "log": [], "holdS": -1, "holdMax": 0.0, "tcPct": -1, "stopWhy": "",
     "mc": {"st": "off", "msg": "", "auto": True, "cont": False, "ask": False, "pic": False, "subs": 0, "crop": False, "hand": False, "kind": "none",
@@ -49,9 +49,30 @@ def check(s, **mc):
 def scene(name):
     s = copy.deepcopy(BASE)
     t = time.time()
-    if name == "setup":
+    if name.startswith("night:") or name in ("moon", "moonhold"):  # finding or holding the Moon, finding a planet
+        body = {"moon": "Moon", "moonhold": "Moon"}.get(name) or name[6:].capitalize(); hold = name == "moonhold"
+        s.update(mode="centring" if hold else "finding", body=body, filtersOff=True, stateText="HOLDING (centred)" if hold else "SLEWING", holdS=20 if hold else -1)
+        s["sun"].update(found=hold, x=160.2, y=119.9)
+    elif name in ("jupiterdone", "moonrefused", "filtersoff"):
+        s.update(filtersOff=True, stopWhy={"jupiterdone": "Jupiter centred: start capturing. Tracking left at Sidereal.", "filtersoff": "",
+                                           "moonrefused": "The Moon is too low (4°; 10° or more needed)."}[name])
+    elif name in ("branch", "branchpart"):  # holding, something in front of the Sun: waiting, or steering by its edge
+        full = name == "branch"
+        s.update(mode="centring", stateText="WAITING (something is in front of the Sun)" if full else "HOLDING (centred)", holdS=-1 if full else 700)
+        s["sun"].update(x=160.2, y=119.9, covered=2 if full else 1)
+    elif name == "connecting":  # Find pressed, the finder still talking to the ASIAIR
+        s.update(busy="start"); s["pc"]["link"] = "not connected"
+    elif name == "wifirefused":
+        s["pc"].update(sta="refused: check the password", link="not connected", ip="")
+    elif name == "setup":
         s.update(targetSet=False, stateText="IDLE"); s["cal"]["valid"] = False
         s["pc"].update(ssid="", sta="not set", link="not connected")
+    elif name == "joined":    # first-time setup: on the WiFi, the mount not found yet
+        s.update(targetSet=False); s["cal"]["valid"] = False; s["pc"].update(ssid="HomeWiFi", sta="joined, 192.168.1.77", link="not connected")
+    elif name == "linked":    # first-time setup: the mount found
+        s.update(targetSet=False); s["cal"]["valid"] = False
+    elif name in ("setupfind", "setupcal"):  # first-time setup: Find under way, then learning the mount
+        s.update(targetSet=False, mode="finding" if name == "setupfind" else "calibrating", stateText="CALIBRATING"); s["cal"]["valid"] = False
     elif name == "st4":
         s["pc"]["drive"] = 0; s["hw"]["st4"] = True
     elif name == "relocating":
@@ -122,7 +143,7 @@ def scene(name):
     elif name == "framing":   # target set, holding; framing moved 3'
         s.update(mode="centring", stateText="HOLDING (centred)", holdS=300, holdMax=0.8)
         s["sun"].update(x=160.3, y=119.8)
-        s["mc"].update(st="frame", pic=True, msg="Framing moved 3.0' from the saved target. Take a sub to check, then Save.")
+        s["mc"].update(st="frame", pic=True, msg="Framing moved 3.0' from the saved target. Take a Preview to check, then press Keep it here.")
     elif name == "error":
         s.update(mode="error", camOk=False, stateText="ERROR", hint="Camera init failed (0x106). Check the ribbon cable.")
         s["sun"]["found"] = False
@@ -161,6 +182,7 @@ def snap(s):
     if s["sun"]["found"]:
         d = ImageDraw.Draw(im); x, y, r = s["sun"]["x"], s["sun"]["y"], s["sun"]["d"] / 2
         d.ellipse([x - r, y - r, x + r, y + r], fill=235)
+        if s["body"] == "Moon": d.ellipse([x - r * 1.75, y - r * 1.05, x + r * .15, y + r * 1.05], fill=8)  # partly lit
         im = im.filter(ImageFilter.GaussianBlur(0.8))
     b = io.BytesIO(); im.save(b, "JPEG", quality=70); return b.getvalue()
 
@@ -176,7 +198,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
-            return self.send(page(), "text/html; charset=utf-8")
+            b = page().replace(b"var T0='dark';", b"var T0='dark';localStorage.setItem('sfTheme','night');") if "night" in u.query else page()  # /?night: the red view
+            if q.get("body"): b = b.replace(b"let bodySel='Sun'", b"let bodySel='" + q["body"].encode() + b"'")  # /?body=Moon or Planets: opens on that
+            return self.send(b, "text/html; charset=utf-8")
         if u.path == "/tft":
             return self.send(open(os.path.join(HERE, "tft_mock.html"), "rb").read(), "text/html; charset=utf-8")
         if u.path == "/status":
@@ -206,8 +230,13 @@ class H(BaseHTTPRequestHandler):
             return self.send(b"ok", "text/plain")
         if u.path == "/cmd":
             c = q.get("do", ""); cur = state["scene"]
-            if c == "start":
-                state["scene"] = "finding" if cur in ("pc", "idle", "asiair") else ("waiting" if cur in ("st4",) else cur)
+            if q.get("filters") == "1": BASE["filtersOff"] = False
+            if c == "start" and q.get("body"):
+                state["scene"] = "night:" + q["body"]
+            elif c == "stop" and (cur.startswith("night:") or cur in ("moon", "moonhold")):
+                state["scene"] = "idle"; BASE["filtersOff"] = True
+            elif c == "start":
+                state["scene"] = "setupfind" if cur == "linked" else "finding" if cur in ("pc", "idle", "asiair") else ("waiting" if cur in ("st4",) else cur)
             elif c == "stop":
                 state["scene"] = "idle" if cur in ("finding", "centring", "holding", "calibrating") else ("st4" if cur in ("waiting", "found") else cur)
             elif c == "settarget" and cur == "setup":
@@ -223,6 +252,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/set":
             log(f"(preview) set {q}")
             if "use" in q: BASE["useSet"] = True; BASE["visual"] = q.get("use") == "1"
+            if "wssid" in q and state["scene"] == "setup": state["scene"] = "joined"
+            if "drive" in q and state["scene"] == "joined": state["scene"] = "linked"; return self.send(b"ok", "text/plain")
             if q.get("drive") == "1": state["scene"] = "pc"
             if q.get("drive") == "2": state["scene"] = "asiair"
             if q.get("drive") == "3": state["scene"] = "indi"

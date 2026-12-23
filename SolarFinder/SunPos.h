@@ -62,6 +62,17 @@ inline double altitudeOf(double raHours, double decDeg, double unixSec, double l
   return asin(sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(ha)) / D2R;
 }
 
+// Parallactic angle (deg) of a point: how far the direction to the zenith is turned from north, towards east
+// (positive west of the meridian). On an alt-az mount the camera turns against RA and Dec by this angle, so a
+// calibration made at one angle is turned by the change (field rotation).
+inline double parallacticDeg(double raHours, double decDeg, double unixSec, double latDeg, double lonDeg) {
+  const double D2R = M_PI / 180.0;
+  const double n = sunJulianDate(unixSec) - 2451545.0;
+  const double gmst = fmod(280.46061837 + 360.98564736629 * n, 360.0) * D2R;
+  const double ha = gmst + lonDeg * D2R - raHours * 15.0 * D2R, lat = latDeg * D2R, dec = decDeg * D2R;
+  return atan2(sin(ha), tan(lat) * cos(dec) - sin(dec) * cos(ha)) / D2R;
+}
+
 // Days from 1970-01-01 to a civil date (Howard Hinnant's algorithm).
 inline long sunDaysFromCivil(long y, unsigned m, unsigned d) {
   y -= m <= 2;

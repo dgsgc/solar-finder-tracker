@@ -421,34 +421,38 @@ bool SmbMini::newest(const char* dir, const char* pattern, bool dirsOnly, SmbEnt
   return ok;
 }
 
+long SmbMini::readAt(const uint8_t fid[16], uint64_t at, uint8_t* dst, size_t want) {
+  if (!ready()) return -1;
+  if (want > partMax()) want = partMax();
+  header(READ);
+  uint8_t* b = buf_ + 4 + 64;
+  memset(b, 0, 49);
+  put16(b, 49);
+  b[2] = 0x50;
+  put32(b + 4, want);
+  put64(b + 8, at);
+  memcpy(b + 16, fid, 16);
+  if (!exchange(READ, 49)) return -1;
+  const uint32_t st = status();
+  if (st == ST_END_OF_FILE) return 0;
+  if (st != ST_OK) { fail("read failed (0x%08x)", (unsigned)st); return -1; }
+  const uint8_t* r = buf_ + 4 + 64;
+  const size_t off = r[2], len = get32(r + 4);
+  if (!len || len > want || off + len > rlen_) { fail("bad read reply"); return -1; }
+  memcpy(dst, buf_ + 4 + off, len);
+  return (long)len;
+}
+
 long SmbMini::readFile(const char* path, uint8_t* dst, size_t max) {
-  if (!connected_ || !treeId_) { fail("not connected"); return -1; }
   uint8_t fid[16]; uint64_t eof = 0;
-  if (!create(path, false, fid, &eof)) return -1;
+  if (!openFile(path, fid, &eof)) return -1;
   if (eof > max) { closeFid(fid); fail("file too big (%lu bytes)", (unsigned long)eof); return -1; }
   size_t got = 0;
-  const size_t room = cap_ - 4 - 64 - 16 - 64;
   while (got < eof) {
-    size_t want = eof - got;
-    if (want > maxRead_) want = maxRead_;
-    if (want > room) want = room;
-    header(READ);
-    uint8_t* b = buf_ + 4 + 64;
-    memset(b, 0, 49);
-    put16(b, 49);
-    b[2] = 0x50;
-    put32(b + 4, want);
-    put64(b + 8, got);
-    memcpy(b + 16, fid, 16);
-    if (!exchange(READ, 49)) return -1;
-    const uint32_t st = status();
-    if (st == ST_END_OF_FILE) break;
-    if (st != ST_OK) { closeFid(fid); fail("read failed (0x%08x)", (unsigned)st); return -1; }
-    const uint8_t* r = buf_ + 4 + 64;
-    const size_t off = r[2], len = get32(r + 4);
-    if (!len || off + len > rlen_) { closeFid(fid); fail("bad read reply"); return -1; }
-    memcpy(dst + got, buf_ + 4 + off, len);
-    got += len;
+    const long n = readAt(fid, got, dst + got, eof - got);
+    if (n < 0) { if (connected_) { char e[96]; snprintf(e, sizeof e, "%s", err_); closeFid(fid); fail("%s", e); } return -1; }
+    if (!n) break;
+    got += n;
   }
   closeFid(fid);
   return (long)got;

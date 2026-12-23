@@ -9,7 +9,12 @@
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.5-dev"  // the release number (tools/build_release.sh); 0.x until the first sale
+#define FW_VERSION "0.9.5"  // the release number (tools/build_release.sh); 0.x until the first sale
+// The Moon and planets: still being tested, so they are off. NIGHT_TEST 1 shows them on
+// the page. Never use them with the solar film off while the Sun is up.
+#ifndef NIGHT_TEST
+#define NIGHT_TEST 0
+#endif
 #define FW_BUILD FW_VERSION " (" __DATE__ " " __TIME__ ")"
 
 // ================= Boards =================

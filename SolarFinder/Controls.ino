@@ -22,11 +22,14 @@ Look statusLook() {
     default: break;
   }
   if (tc.active) return {"SET TARGET", 255, 90, 0, true};
-  // Idle (8 Dec 2026): one meaning per colour, only red flashes. White ready, purple waiting to start by
+  // Idle (8 Dec 2026): one meaning per colour; red flashes, and purple slowly while it waits for its WiFi. White ready, purple waiting to start by
   // itself, blue working (the mount moves), green holding, red: see the phone (slow setup, fast a problem).
   if (!targetSet()) return {"SET UP", 255, 0, 0, true, true};           // slow: first-time setup not done
   if (lastStopWhy[0] && strncmp(lastStopWhy, "Centred", 7) && strncmp(lastStopWhy, "Calibration saved", 17))
     return {"STOPPED", 255, 0, 0, true};                                // fast: stopped with a problem
+  // The WiFi it should join: refused is a problem (the password), out of range is only waiting (22 Dec 2026).
+  if (staRefused()) return {"WIFI PASS", 255, 0, 0, true};
+  if (staWaiting()) return {"NO WIFI", 160, 0, 255, true, true};
   if (autoWaiting()) return {"AUTO", 160, 0, 255, false};  // purple: will start by itself
   return {"READY", 255, 255, 255, false};                               // white: press Find the Sun
 }

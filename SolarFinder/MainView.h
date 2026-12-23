@@ -40,6 +40,10 @@ struct MainView {
   float r = 0;           // the disc's radius (px); 0: not known (FILLED, or too little edge to fit)
   float lo = 0, hi = 0, med = 0;  // levels: darkest 5 %, brightest 1 %, middle
   int sunCells = 0, edgePts = 0;
+  // The Sun's edge, when one shows (mainAnalyseSub): the way from the picture's middle to the Sun's centre, and
+  // how far the middle is inside the edge (px; negative: outside, on the sky).
+  bool edge = false;
+  float nx = 0, ny = 0, in = 0;
   const char* why = "";
 };
 
@@ -49,4 +53,13 @@ struct MainView {
 // stretch lifts a dark picture's noise and glows, so "brightest part" alone isn't enough.
 constexpr float MV_THUMB_BRIGHT = 200 * 256;  // a guess until the first real Sun thumbnails (Sun day run sheet)
 MainView mainAnalyse(const MainGrid& g, float darkRef, float bright = 0);
+
+// The main camera's saved sub, as a small picture: real pixel values (raw: FitsRows.h), or the ASIAIR's thumbnail.
+// The Sun is found by its round edge, bright inside and dark outside, tried at several levels, so film, glass, a
+// wedge or H-alpha all do: glow is gradual and the edge sudden; twigs, cloud and sunspots only spoil part of it.
+// With no edge, real values tell a picture filled by the Sun from one with no Sun in it. A thumbnail can't: it's
+// stretched from the picture's own middle level, and both come out the same grey (about 63 of 255).
+constexpr float MV_RAW_SUN = 3000;  // 2600MC Air: bias frames 500, flats 33000, sky beside the Sun 530 (22 Dec 2026)
+constexpr float MV_RAW_SKY = 1500;
+MainView mainAnalyseSub(const MainGrid& g, bool raw);
 const char* mainKindName(MainKind k);

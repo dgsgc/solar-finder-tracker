@@ -22,7 +22,7 @@ exists in the code but is off in the release build (`HAS_ST4` in `Config.h`).
 arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB" --libraries ../lib .
 ```
 Use `PSRAM=enabled` instead of `opi` for a board with quad PSRAM. Release images: `tools/build_release.sh`.
-Updates also go over Wi-Fi: the finder's page, Tools → Firmware (the `-app.bin` image).
+Updates also go over Wi-Fi: the finder's page, Settings → Advanced (the `-app.bin` image).
 
 The finder's own Wi-Fi defaults to `SolarFinder` / `solarfinder`. To change it, copy `secrets.example.h` to
 `secrets.h` (ignored by git). Never put home Wi-Fi details in the sources: the finder joins your Wi-Fi from
@@ -38,6 +38,9 @@ its page and keeps the details in its own flash.
 | `Mount.ino`, `AlpacaParse.h` | PC mode (ASCOM Alpaca), the Wi-Fi link and the shared mount logic |
 | `MountAir.ino`, `MountAirShoot.ino` | ASIAIR mode (port 4400), and taking a Preview from the finder with the user's own key |
 | `MountIndi.ino`, `IndiParse.h` | INDI mode (port 7624) |
+| `Improv.ino`, `ImprovPacket.h` | Wi-Fi setup over the USB lead (`tools/wifi_setup.py`) |
+| `QuickServer.h` | The web server, without its long waits on idle or slow phones |
+| `SkyBody.h`, `MoonPos.h`, `MoonLimb.*`, `PlanetPos.h`, `PointFind.*`, `NightBench.ino` and the star and planet tables | The Moon and planets: off unless `NIGHT_TEST` is 1, not yet tried on the sky |
 | `Scan.ino` | Setup helpers: the Wi-Fi list and the search for the mount on the network |
 | `MainCam.ino`, `MainView.*` | The main-camera check and what a sub shows |
 | `Thumbs.ino`, `SmbMini.*` | Reading the ASIAIR's saved Preview thumbnails over its file share (a small SMB2 guest reader) |
@@ -52,4 +55,4 @@ its page and keeps the details in its own flash.
 
 ## Test on a computer
 `tools/sim/run.sh` compiles this firmware unchanged (apart from the screen code) against a pretend mount,
-camera and Sun, and runs 83 scenarios. See `tools/sim/README.md`.
+camera and Sun, and runs 132 scenarios. See `tools/sim/README.md`.

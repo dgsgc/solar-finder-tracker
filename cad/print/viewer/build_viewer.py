@@ -12,15 +12,15 @@ HERE = Path(__file__).resolve().parent
 AXIS_X, AXIS_Z = 294.65, 34.6        # the lens axis (middle of the cap)
 ORIGIN = (307.05, 291.3, 0.0)        # moved to 0: middle of the body's width, its back face, the bottom of the foot
 
-def load(name):
-    b = (HERE / 'assembled' / name).read_bytes(); n = struct.unpack('<I', b[80:84])[0]
+def load(name, folder='assembled'):
+    b = (HERE / folder / name).read_bytes(); n = struct.unpack('<I', b[80:84])[0]
     return [struct.unpack('<9f', b[84 + 50 * i + 12:84 + 50 * i + 48]) for i in range(n)]
 
-def index(tris):
+def index(tris, shift=(0, 0, 0)):
     vid, verts, idx = {}, [], []
     for t in tris:
         for k in range(3):
-            p = tuple(round(v - o, 2) for v, o in zip(t[3 * k:3 * k + 3], ORIGIN))
+            p = tuple(round(v + d - o, 2) for v, d, o in zip(t[3 * k:3 * k + 3], shift, ORIGIN))
             if p not in vid: vid[p] = len(verts) // 3; verts.extend(p)
             idx.append(vid[p])
     return verts, idx
@@ -49,9 +49,31 @@ STANDINS = [  # key, name, kind, centre (x, y, z), size (box: x, y, z; cyl: radi
      'Optional, for the voice: the DFPlayer Mini, with the phrases on its microSD card. The board tells it what to say.'),
 ]
 
+# The optional risers (owner, 14 Dec 2026) are the print files themselves, not assembled exports: each is moved so the
+# finder's foot sits in the shoe on its top. The foot is 30.2 mm wide (x 279.5-309.7, y 291.3-333) and 12.6 mm deep;
+# the riser's shoe is 11.7 mm deep, so the foot's bottom sits on the shoe's floor (rim top minus 11.7).
+FOOT_X, FOOT_Y, SHOE_DEPTH = 294.6, 312.15, 11.7
+RISERS = [  # key, file, name, colour, note
+    ('riser_small', 'sft-riser-small.stl', 'Riser, small (optional)', '#c9a27a',
+     'Optional, 68 mm: fits the scope\'s finder shoe and lifts the finder above a big front solar filter. '
+     'An M4 bolt holds the finder\'s foot in it.'),
+    ('riser_large', 'sft-riser-large.stl', 'Riser, large (optional)', '#b8875a',
+     'Optional, 96 mm: the same as the small riser, taller, for a bigger filter. An M4 bolt holds the finder\'s foot in it.'),
+]
+
+def riser_shift(tris):
+    pts = [t[3 * k:3 * k + 3] for t in tris for k in range(3)]
+    top = max(p[2] for p in pts); rim = [p for p in pts if p[2] > top - 0.5]
+    cx = (min(p[0] for p in rim) + max(p[0] for p in rim)) / 2
+    cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
+    return (FOOT_X - cx, FOOT_Y - cy, -(top - SHOE_DEPTH))
+
 out = []
 for key, f, name, col, step, note in PRINTED:
     v, i = index(load(f)); out.append(dict(key=key, name=name, colour=col, step=step, note=note, v=v, i=i))
+for key, f, name, col, note in RISERS:  # hidden until ticked, one at a time; pulled apart downwards
+    t = load(f, '..'); v, i = index(t, riser_shift(t))
+    out.append(dict(key=key, name=name, colour=col, step=0, drop=2, hidden=True, note=note, v=v, i=i))
 for key, name, kind, c, size, col, step, note in STANDINS:
     out.append(dict(key=key, name=name, kind=kind, at=[a - o for a, o in zip(c, ORIGIN)], size=list(size),
                     colour=col, step=step, note=note, standin=True))

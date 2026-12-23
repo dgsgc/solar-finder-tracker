@@ -41,7 +41,42 @@ void applyExposure() {
 }
 
 // Called with camMux held in task mode.
+// The Moon and planets have their own exposure, always automatic: the Sun's (through the film) is far too short for
+// them. The Sun's exposure and gain are kept here for the run and put back when it stops.
+bool nightExposing() { return nightExpOn; }
+void nightExposureBegin() {
+  if (!nightExpOn) { dayAec = cfg.aec; dayGain = cfg.gain; }
+  nightExpOn = true;
+  // The Moon: from the Sun's own exposure, as the film makes the Sun about as bright as the Moon is without it.
+  // A planet: from a long one, as it's a point of light.
+  if (isPlanet(findBody)) { cfg.aec = 600; cfg.gain = 0; }
+  applyExposure();
+}
+void nightExposureEnd() {
+  if (!nightExpOn) return;
+  nightExpOn = false;
+  cfg.aec = dayAec; cfg.gain = dayGain;
+  applyExposure();
+}
+// Nothing found: look longer (then with more gain). False when there is no more to give.
+bool nightExposeMore() {
+  if (cfg.aec >= NIGHT_MAX_AEC && cfg.gain >= NIGHT_MAX_GAIN) return false;
+  if (cfg.aec < NIGHT_MAX_AEC) cfg.aec = min(NIGHT_MAX_AEC, cfg.aec * 2 + 1);
+  else cfg.gain = min(NIGHT_MAX_GAIN, cfg.gain + 6);
+  applyExposure();
+  return true;
+}
+
 static void autoExposure(const SunResult& r) {
+  if (nightExpOn) {
+    // Too bright: gain down first, then the exposure. Dim but found: up a little. Not found: nightExposeMore() decides.
+    const int aec0 = cfg.aec, gain0 = cfg.gain;
+    if (r.found && r.peak >= 250) { if (cfg.gain > 0) cfg.gain = max(0, cfg.gain - 3); else cfg.aec = max(1, (int)(cfg.aec * 0.8f)); }
+    else if (r.found && r.peak < 120 && cfg.aec < NIGHT_MAX_AEC) cfg.aec = min(NIGHT_MAX_AEC, (int)(cfg.aec * 1.25f) + 1);
+    sensor_t* s = cfg.aec != aec0 || cfg.gain != gain0 ? esp_camera_sensor_get() : nullptr;
+    if (s) { s->set_agc_gain(s, cfg.gain); s->set_aec_value(s, cfg.aec); }
+    return;
+  }
   if (!cfg.autoExp) return;
   // Turn down whenever the brightest area is saturated, even if no disk was found (a frame that
   // is white all over is never "found"). Only turn up when a disk is found but dim.
@@ -214,7 +249,7 @@ static void camTask(void*) {
       continue;
     }
     const int64_t t1 = esp_timer_get_time();
-    const SunResult r = detectSun(fb->buf, frameW, frameH, expectedDiamPx());
+    const SunResult r = detectFrame(fb->buf, frameW, frameH);
     const int64_t t2 = esp_timer_get_time();
     const int sharp = computeSharpness(fb->buf, frameW, frameH);
     avgMs(camGetMs, t1 - t0);
@@ -251,7 +286,7 @@ static void takePublished() {
 }
 
 // Grab a frame and analyse it. fresh=true: a frame whose exposure started after this call, so it
-// shows the mount after it stopped moving (task mode: waits for one, up to 3 s; one-buffer mode:
+// shows the mount after it stopped moving (task mode: waits for one, up to 5 s; one-buffer mode:
 // discards a frame first).
 SunResult captureAndAnalyse(bool fresh) {
   SunResult r;
@@ -259,15 +294,17 @@ SunResult captureAndAnalyse(bool fresh) {
   lastPreviewMs = millis();
   if (camTaskMode) {
     if (fresh) {
-      camHurry = true;  // wake a relaxed camera task now
       const int64_t want = esp_timer_get_time();
       const uint32_t t0 = millis();
       for (;;) {
+        // Asked for on every look: the task clears it after each picture, and one begun before this call isn't new
+        // enough. Asked once, a relaxed task then slept 3 s and the wait ran out ("lost the sun", 22 Dec 2026).
+        camHurry = true;
         camLock();
         const bool ok = pubFb && pubStartUs > want;
         camUnlock();
         if (ok) break;
-        if (millis() - t0 > 3000) { r.reason = "no new frame from the camera"; return r; }
+        if (millis() - t0 > 5000) { r.reason = "no new frame from the camera"; return r; }
         delay(5);
       }
     }
@@ -289,7 +326,7 @@ SunResult captureAndAnalyse(bool fresh) {
   }
   heldFb = fb;
   frameSeq++;
-  r = detectSun(fb->buf, frameW, frameH, expectedDiamPx());
+  r = detectFrame(fb->buf, frameW, frameH);
   lastSharpness = computeSharpness(fb->buf, frameW, frameH);
   lastSun = r;
   autoExposure(r);

@@ -32,6 +32,11 @@ class SmbMini {
   // Reads a whole file (path relative to the share, '\' or '/' separators) into dst. Returns its size,
   // or -1 on error (or if it's bigger than max).
   long readFile(const char* path, uint8_t* dst, size_t max);
+  // Parts of a big file (the saved sub itself): open it, read len bytes at an offset (len up to partMax()), close it.
+  bool openFile(const char* path, uint8_t fid[16], uint64_t* size) { return ready() && create(path, false, fid, size); }
+  long readAt(const uint8_t fid[16], uint64_t at, uint8_t* dst, size_t len);  // bytes read, -1 on error
+  bool closeFile(const uint8_t fid[16]) { return closeFid(fid); }
+  size_t partMax() const { const size_t room = cap_ - 4 - 64 - 16 - 64; return room < maxRead_ ? room : maxRead_; }
   void close();
   const char* err() const { return err_; }
   uint16_t dialect() const { return dialect_; }
@@ -46,6 +51,7 @@ class SmbMini {
   bool closeFid(const uint8_t fid[16]);
   int putUtf16(uint8_t* p, const char* s, bool slashes);
   bool fail(const char* fmt, ...);
+  bool ready() { return (connected_ && treeId_) || fail("not connected"); }
 
   SmbIo& io_;
   uint8_t* buf_;
