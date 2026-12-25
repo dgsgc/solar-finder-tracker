@@ -40,7 +40,7 @@ its page and keeps the details in its own flash.
 | `MountIndi.ino`, `IndiParse.h` | INDI mode (port 7624) |
 | `Improv.ino`, `ImprovPacket.h` | Wi-Fi setup over the USB lead (`tools/wifi_setup.py`) |
 | `QuickServer.h` | The web server, without its long waits on idle or slow phones |
-| `SkyBody.h`, `MoonPos.h`, `MoonLimb.*`, `PlanetPos.h`, `PointFind.*`, `NightBench.ino` and the star and planet tables | The Moon and planets: off unless `NIGHT_TEST` is 1, not yet tried on the sky |
+| `SkyBody.h`, `MoonPos.h`, `MoonLimb.*`, `PlanetPos.h`, `PointFind.*`, `NightBench.ino` and the star and planet tables | The Moon and planets: off unless `NIGHT_TEST` is 1, not tested yet on the sky |
 | `Scan.ino` | Setup helpers: the Wi-Fi list and the search for the mount on the network |
 | `MainCam.ino`, `MainView.*` | The main-camera check and what a sub shows |
 | `Thumbs.ino`, `SmbMini.*` | Reading the ASIAIR's saved Preview thumbnails over its file share (a small SMB2 guest reader) |

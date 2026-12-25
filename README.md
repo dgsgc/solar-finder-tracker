@@ -39,13 +39,19 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.5, in testing with a small group. New in 0.9.5: a rebuilt phone page, alt-az mounts, Wi-Fi setup over the
-USB lead (`tools/wifi_setup.py`), and fixes from the first full session on the real Sun. The new page, alt-az and those
-fixes have passed the simulator but have not been tried on the real Sun yet. Code for the Moon and planets is in the
-source but switched off (`NIGHT_TEST` in `Config.h`) until it has been tried on the sky.
- It has found the Sun and driven a real mount through an
-ASIAIR; the PC (ASCOM) and INDI routes have been tried against simulators and mount drivers, not yet from
-the finder on a real mount. Feedback: the form on the project page.
+Version 0.9.5, an early release. New in 0.9.5: a rebuilt phone page, alt-az mounts, Wi-Fi setup over the
+USB lead (`tools/wifi_setup.py`), and fixes from the first full session on the real Sun. Code for the Moon and planets
+is in the source but switched off (`NIGHT_TEST` in `Config.h`).
+
+Works with a ZWO AM3N through an ASIAIR.
+
+Not tested yet:
+- the new page and those fixes on the real Sun (they pass the simulator);
+- the PC (ASCOM) and INDI routes on a real mount (they work with simulators);
+- alt-az mounts, and a meridian flip, on a real mount;
+- the Moon and planets on the sky.
+
+Feedback: the form on the project page.
 
 ## Licences
 - Firmware and tools: MIT ([LICENSE](LICENSE)).

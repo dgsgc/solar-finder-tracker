@@ -1,6 +1,6 @@
 # INDI mode
 
-**Status, 6 Dec 2026: built.** The owner asked for it the same day. It has been tested against INDI's own telescope simulator (`indi_simulator_telescope` from libindi, in a Linux container on the Mac) with `tools/indi_check.cpp`, which runs the firmware's own INDI code, and in the Mac simulator (5 scenarios). It hasn't been run on a real StellarMate, Astroberry or StellaVita, or on the board.
+**Status: built** (6 Dec 2026). It works with INDI's own telescope simulator (`indi_simulator_telescope` from libindi, in a Linux container on the Mac) with `tools/indi_check.cpp`, which runs the firmware's own INDI code, and in the Mac simulator (5 scenarios). **Not tested yet** on a real mount, StellarMate, Astroberry or StellaVita.
 
 For Linux rigs that drive the mount through **INDI** rather than ASCOM: **StellarMate**, **Astroberry**, a Pi or mini PC running **KStars/Ekos**, and possibly **ToupTek's StellaVita**. The owner, 6 Dec 2026: StellarMate, Astroberry and StellaVita "could be worth doing as well".
 
@@ -56,5 +56,5 @@ The newest of these controllers, and the one gaining users (owner, 6 Dec 2026), 
 ## Still to test
 - A real StellarMate or Astroberry with a real mount, by day: `indi_check.cpp --move --real-mount` first, then the finder itself on the S3.
 - A StellaVita (the most useful real test): `indi_probe.py` (an owner has been asked), then `indi_check` read only, then `--move --real-mount` by day.
-- StellarMate, Astroberry (now Astroberry OS, free), AstroArch and KStars/Ekos rigs: the same INDI server as the simulator, so expected to work; untested, and not planned unless someone with one can try it.
+- StellarMate, Astroberry (now Astroberry OS, free), AstroArch and KStars/Ekos rigs: the same INDI server as the simulator, so expected to work. Not tested yet: that needs someone with one of these rigs.
 - Mount drivers whose properties differ from the simulator's (some name their slew rates differently, some have no `TELESCOPE_PIER_SIDE` or `GUIDE_RATE`; the finder copes with each missing one, as for Alpaca drivers).
