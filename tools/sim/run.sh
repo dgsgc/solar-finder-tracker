@@ -11,10 +11,9 @@ mkdir -p "$OUT"
 CLI="${ARDUINO_CLI:-/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli}"
 
 # The sketch merged into one file with its function prototypes, as the Arduino build does it.
-"$CLI" compile --preprocess --fqbn esp32:esp32:esp32cam --library "$HERE/../../lib/st4" "$SKETCH" > "$OUT/merged.cpp"
-# Leave out Panel.ino (the OLED: U8g2 isn't on the Mac) and Scan.ino (lwIP sockets), which sort between
-# Panel.ino and Tft.ino; sim_main.cpp stands in for them.
-awk '/^#line 1 ".*Panel.ino"/{skip=1} /^#line 1 ".*Tft.ino"/{skip=0} !skip' "$OUT/merged.cpp" > "$OUT/merged_sketch.cpp"
+"$CLI" compile --preprocess --fqbn esp32:esp32:esp32s3 "$SKETCH" > "$OUT/merged.cpp"
+# Leave out Scan.ino (lwIP sockets): sim_main.cpp stands in for it.
+awk '/^#line 1 ".*\.ino"/{skip=/Scan\.ino"/} !skip' "$OUT/merged.cpp" > "$OUT/merged_sketch.cpp"
 
 # NIGHT_TEST=0: leaves out the camera register commands (NightBench.ino). The Moon runs either way; the scenarios set planetsReady.
 c++ -std=c++17 -O2 -w -DSFT_SIM -DNIGHT_TEST=0 -include sys/wait.h -include unistd.h \

@@ -4,7 +4,8 @@
 #define U_FLASH 0
 class UpdateClass {
  public:
-  bool begin(size_t, int) { return false; }
+  int begins = 0;  // how often an update was started
+  bool begin(size_t, int) { begins++; return false; }
   size_t write(uint8_t*, size_t) { return 0; }
   bool end(bool) { return false; }
   void abort() {}

@@ -36,7 +36,7 @@ BOOT_APP0="$(ls ~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partit
 o="$WORK/out"; p="$OUT/sft-$VER-esp32s3"
 # NIGHT_TEST=0: the Moon and planets stay out of the release until they are proven (Config.h).
 map="-DNIGHT_TEST=0 -ffile-prefix-map=$HOME=~ -ffile-prefix-map=$WORK=."   # keep this computer's folder names out of the image
-"$CLI" compile --clean --fqbn "$FQBN" --libraries lib --output-dir "$o" \
+"$CLI" compile --clean --fqbn "$FQBN" --output-dir "$o" \
   --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" "$WORK/SolarFinder" >/dev/null
 if grep -qaF -- "$HOME" "$o/SolarFinder.ino.bin"; then echo "The image still has a home folder path: no release"; exit 1; fi
 if has_secret "$o/SolarFinder.ino.bin"; then echo "A secret is in the image: no release"; exit 1; fi
@@ -44,6 +44,7 @@ cp "$o/SolarFinder.ino.bootloader.bin" "$p-bootloader.bin"
 cp "$o/SolarFinder.ino.partitions.bin" "$p-partitions.bin"
 cp "$BOOT_APP0" "$p-boot_app0.bin"
 cp "$o/SolarFinder.ino.bin" "$p-app.bin"
+mkdir -p "build/release-$VER"; cp "$o/SolarFinder.ino.elf" "$o/SolarFinder.ino.map" "build/release-$VER/" 2>/dev/null || cp "$o/SolarFinder.ino.elf" "build/release-$VER/"  # to read a crash report later; not published
 echo "ESP32-S3: app $(wc -c < "$p-app.bin" | tr -d ' ') bytes"
 
 cat > "$OUT/manifest.json" <<JSON

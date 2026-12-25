@@ -2,10 +2,10 @@
 """Serves the finder's web page on the Mac with pretend data, to work on the page without the board.
 
     python3 page_preview.py [--port 8765]
-then open http://localhost:8765/ (the phone page) or http://localhost:8765/tft (the box's screen mockups). Pick a scene with http://localhost:8765/mock?scene=NAME
+then open http://localhost:8765/ (the phone page). Pick a scene with http://localhost:8765/mock?scene=NAME
 (branch, branchpart, connecting, wifirefused, moon, moonhold, jupiterdone, moonrefused, filtersoff, setup, idle, waiting, found, calibrating, centring, holding, finding, nofilter, error, mountbad, relocating, stopped,
-pc, asiair, indi, st4; first-time setup: joined, linked, setupfind, setupcal; the main camera check: mcair, mcsub, mcoffer, mcsearch, mccentre, mcask, mcfail, framing).
-The pretend finder is the phone-only S3 build on an ASIAIR (no relays, screen or case button); waiting, found and st4 are the ST-4 add-on route.
+pc, asiair, indi; first-time setup: joined, linked, setupfind, setupcal; the main camera check: mcair, mcsub, mcoffer, mcsearch, mccentre, mcask, mcfail, framing).
+The pretend finder is the phone-only S3 build on an ASIAIR; waiting and found: after something else moved the mount.
 The page's own buttons also move between scenes roughly as the finder would.
 Needs Pillow for the pretend live view (pip install pillow); without it the picture stays black.
 """
@@ -26,14 +26,13 @@ BASE = {
     "target": {"x": 160.0, "y": 120.0}, "errPx": 0, "errArcmin": 0, "arcsecPerPx": 146.2, "expDiam": 13.1,
     "sharp": 412, "deadzone": 1.5, "cal": {"valid": True, "raSid": 0.48, "decSid": 0.51},
     "cfg": {"aec": 40, "gain": 0, "autoexp": 1, "hold": 1, "deadzone": 1.5, "aggr": 0.6, "settle": 800,
-            "focal": 16.0, "caltarget": 15.0, "disp": 0, "dflip": 0},
-    "fw": "Dec  2 2026 10:00:00", "targetSet": True, "exp": "ok", "screen": False, "capturing": False,
+            "focal": 16.0},
+    "fw": "Dec  2 2026 10:00:00", "targetSet": True, "exp": "ok", "capturing": False,
     "pc": {"drive": 2, "ssid": "ASIAIR_1234", "passSet": True, "host": "", "port": 4400, "dev": -1, "mountType": 0, "altaz": False,
            "sta": "joined, 10.0.0.23", "link": "connected to 10.0.0.1:4400 (device 0)", "err": "", "search": -1,
            "relocating": False, "relocPct": -1},
-    "hw": {"st4": False, "screen": False, "button": False},
     "wait": {"seen": False, "stillS": 0}, "heap": 74210, "sensor": "OV2640", "largest": 34804,
-    "board": "ESP32-S3", "psram": True, "camCore": True, "raOnly": False, "visual": False, "useSet": False, "voice": {"hw": True, "on": False, "vol": 22}, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "body": "Sun", "nightTest": True, "nightMoves": False, "filtersOff": False, "safety": False, "autoStart": False, "autoNote": "", "autoWait": False, "decBl": 2500, "frameSize": 1,
+    "board": "ESP32-S3", "psram": True, "camCore": True, "visual": False, "useSet": False, "voice": {"hw": True, "on": False, "vol": 22}, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "body": "Sun", "nightTest": True, "nightMoves": False, "filtersOff": False, "safety": False, "autoStart": False, "autoNote": "", "autoWait": False, "decBl": 2500, "frameSize": 1,
     "frameSizes": ["320x240", "640x480", "800x600", "1024x768", "1280x1024"],
     "stateText": "IDLE", "hint": "", "log": [], "holdS": -1, "holdMax": 0.0, "tcPct": -1, "stopWhy": "",
     "mc": {"st": "off", "msg": "", "auto": True, "cont": False, "ask": False, "pic": False, "subs": 0, "crop": False, "hand": False, "kind": "none",
@@ -73,8 +72,6 @@ def scene(name):
         s.update(targetSet=False); s["cal"]["valid"] = False
     elif name in ("setupfind", "setupcal"):  # first-time setup: Find under way, then learning the mount
         s.update(targetSet=False, mode="finding" if name == "setupfind" else "calibrating", stateText="CALIBRATING"); s["cal"]["valid"] = False
-    elif name == "st4":
-        s["pc"]["drive"] = 0; s["hw"]["st4"] = True
     elif name == "relocating":
         s["pc"].update(link="not connected", host="192.168.1.60", ssid="HomeWiFi", err="No answer from the ASIAIR at 192.168.1.60:4400",
                        relocating=True, relocPct=int(t * 10) % 100)
@@ -84,10 +81,10 @@ def scene(name):
         s["pc"].update(link="not connected", err="No answer from the ASIAIR at 10.0.0.1:4400")
     elif name == "waiting":
         s.update(mode="waiting", stateText="WAITING (get the sun into view)", hint="No bright spot")
-        s["sun"]["found"] = False; s["pc"]["drive"] = 0; s["hw"]["st4"] = True
+        s["sun"]["found"] = False
     elif name == "found":
         s.update(mode="waiting", stateText="SUN FOUND (stop the GoTo; taking over when still)")
-        s["wait"] = {"seen": True, "stillS": round((t % 4), 1)}; s["pc"]["drive"] = 0; s["hw"]["st4"] = True
+        s["wait"] = {"seen": True, "stillS": round((t % 4), 1)}
     elif name == "calibrating":
         s.update(mode="calibrating", stateText="CALIBRATING"); s["cal"]["valid"] = False
     elif name == "centring":
@@ -201,14 +198,10 @@ class H(BaseHTTPRequestHandler):
             b = page().replace(b"var T0='dark';", b"var T0='dark';localStorage.setItem('sfTheme','night');") if "night" in u.query else page()  # /?night: the red view
             if q.get("body"): b = b.replace(b"let bodySel='Sun'", b"let bodySel='" + q["body"].encode() + b"'")  # /?body=Moon or Planets: opens on that
             return self.send(b, "text/html; charset=utf-8")
-        if u.path == "/tft":
-            return self.send(open(os.path.join(HERE, "tft_mock.html"), "rb").read(), "text/html; charset=utf-8")
         if u.path == "/status":
             return self.send(json.dumps(scene(state["scene"])).encode(), "application/json")
         if u.path == "/snap.jpg":
             return self.send(snap(scene(state["scene"])), "image/jpeg")
-        if u.path == "/screen":
-            return self.send(bytes(1024), "application/octet-stream")
         if u.path == "/mainsub":
             return self.send(mainsub(scene(state["scene"])), "application/octet-stream")
         if u.path == "/scan":  # pretend scans: a moment of "busy", then a result
@@ -236,9 +229,9 @@ class H(BaseHTTPRequestHandler):
             elif c == "stop" and (cur.startswith("night:") or cur in ("moon", "moonhold")):
                 state["scene"] = "idle"; BASE["filtersOff"] = True
             elif c == "start":
-                state["scene"] = "setupfind" if cur == "linked" else "finding" if cur in ("pc", "idle", "asiair") else ("waiting" if cur in ("st4",) else cur)
+                state["scene"] = "setupfind" if cur == "linked" else "finding" if cur in ("pc", "idle", "asiair") else cur
             elif c == "stop":
-                state["scene"] = "idle" if cur in ("finding", "centring", "holding", "calibrating") else ("st4" if cur in ("waiting", "found") else cur)
+                state["scene"] = "idle" if cur in ("finding", "centring", "holding", "calibrating", "waiting", "found") else cur
             elif c == "settarget" and cur == "setup":
                 state["scene"] = "idle"
             elif c == "resettarget":
@@ -257,7 +250,6 @@ class H(BaseHTTPRequestHandler):
             if q.get("drive") == "1": state["scene"] = "pc"
             if q.get("drive") == "2": state["scene"] = "asiair"
             if q.get("drive") == "3": state["scene"] = "indi"
-            if q.get("drive") == "0": state["scene"] = "st4"
             return self.send(b"ok", "text/plain")
         self.send(b"not found", "text/plain", 404)
 

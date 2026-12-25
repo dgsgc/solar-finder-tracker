@@ -18,7 +18,7 @@
 #include <zlib.h>
 
 // ---------------- The stand-ins' global objects ----------------
-uint64_t simUs = 0;
+uint64_t simUs = getenv("SIM_SHIFT_MS") ? atoll(getenv("SIM_SHIFT_MS")) * 1000 : 0;  // start a little later: another roll of the dice
 int simPinLevel[64];
 bool simEcho = false;
 SimSerial Serial;
@@ -26,25 +26,12 @@ EspClass ESP;
 WiFiClass WiFi;
 UpdateClass Update;
 std::map<std::string, std::vector<uint8_t>> simPrefs;
-St4* St4::instance = nullptr;
 
-// Panel.ino (the OLED) isn't built for the sim: these stand in for it.
-void panelBegin() {}
-void panelUpdate() {}
-int panelType() { return 0; }
-bool panelFlip() { return false; }
-bool panelFound() { return false; }
-const uint8_t* panelBuffer() { return nullptr; }
-void panelConfigure(int, bool) {}
-void panelPress(bool) {}
-void panelDemo(int) {}
-void panelKnob(int) {}
-// Scan.ino (WiFi and ASIAIR scans for the page) isn't built either: it needs lwIP sockets.
+// Scan.ino (WiFi and ASIAIR scans for the page) isn't built for the sim: it needs lwIP sockets.
 void scanUpdate() {}
 void handleScan() {}
 bool airRelocating() { return false; }
 int airRelocatePct() { return -1; }
-void panelKnobPush() {}
 
 // ---------------- The pretend world ----------------
 struct World {
@@ -53,22 +40,17 @@ struct World {
   // Mount
   double rotDeg = 30;            // camera rotation: direction of RA+ in the picture
   int mirror = 1;                // -1: DEC+ on the other side (camera seen from the other side of the pier)
-  double raPlusX = 0.5, raMinusX = 0.5, decX = 0.5;  // guide speeds, x sidereal
-  bool decWired = true;          // false: no DEC drive (a tracker)
-  double decBacklashArcsec = 0;  // play in the DEC gears
+  double raPlusX = 0.5, decX = 0.5;  // guide speeds, x sidereal
   double driftRa = 0, driftDec = 0;  // arcsec/s
   double peArcsec = 0, pePeriodS = 480;  // RA periodic error (amplitude, period)
   double seeingPx = 0.15;        // frame-to-frame jitter of the centre (1 sigma)
   // State
-  double ra = 0, decGear = 0, decOut = 0;  // arcsec moved since the start
-  double baseX = 160, baseY = 120;          // where the Sun is with the mount at 0
   bool inView = true;
   double branchW = 0, branchX = 0, branchY = 0;  // a dark bar in front of the Sun (px wide, through this place)
   bool cloud = false;              // the Sun hidden from the finder (cloud)
   double followAgoS = -1;          // the finder's note that it was following the Sun, this long ago (-1: none)
   std::mt19937 rng{7};
   // PC mode: a pretend ASCOM mount behind a pretend Alpaca server (simAlpacaHandle).
-  bool pc = false;
   double lat = 51.5, lon = -0.12;    // the driver's site
   double epoch0 = 0;                 // unix time (UTC) at the start of the run
   double airHorizonDeg = -90;         // ASIAIR: a GoTo below this altitude is answered OK but the mount stays put
@@ -210,91 +192,67 @@ struct World {
   // Where the Sun's centre is in the picture now.
   void pos(double* x, double* y) const {
     const double t = simUs / 1e6;
-    if (pc) {
-      // The Sun's offset from where the mount really points: u east, v north (arcsec). A pointing
-      // move west (RA+) adds to u, north (DEC+) takes from v: the same picture axes as ST-4 mode.
-      SunPos s = sunPosition(epoch0 + t, lat, lon, false);
-      if (moon) { const BodyPos m = moonPosition(epoch0 + t, lat, lon, false); s.raHours = m.raHours; s.decDeg = m.decDeg; }
-      if (planet >= 0) { const SkyBodyPos q = skyBodyPosition((SkyBody)planet, epoch0 + t, lat, lon, false); s.raHours = q.raHours; s.decDeg = q.decDeg; }
-      double ra, dec;
-      actual(&ra, &dec);
-      const double dra = fmod(s.raHours - ra + 36.0, 24.0) - 12.0;
-      const double u = dra * 15 * 3600 * cosd(dec) + driftRa * t + peArcsec * sin(2 * M_PI * t / pePeriodS);
-      double v = (s.decDeg - dec) * 3600 - driftDec * t;
-      if (altaz) {  // the camera sits on the alt-az axes: offsets along the horizontal (A) and up (Z)
-        const double q = parOf(ra, dec, t);
-        const double A = u * cos(q) - v * sin(q), Z = u * sin(q) + v * cos(q);
-        const double a = rotDeg * M_PI / 180;
-        *x = frameW / 2.0 + (A * cos(a) + mirror * Z * sin(a)) / pxArcsec;
-        *y = frameH / 2.0 + (A * sin(a) - mirror * Z * cos(a)) / pxArcsec;
-        return;
-      }
+    // The Sun's offset from where the mount really points: u east, v north (arcsec). A pointing
+    // move west (RA+) adds to u, north (DEC+) takes from v: the same picture axes as ST-4 mode.
+    SunPos s = sunPosition(epoch0 + t, lat, lon, false);
+    if (moon) { const BodyPos m = moonPosition(epoch0 + t, lat, lon, false); s.raHours = m.raHours; s.decDeg = m.decDeg; }
+    if (planet >= 0) { const SkyBodyPos q = skyBodyPosition((SkyBody)planet, epoch0 + t, lat, lon, false); s.raHours = q.raHours; s.decDeg = q.decDeg; }
+    double ra, dec;
+    actual(&ra, &dec);
+    const double dra = fmod(s.raHours - ra + 36.0, 24.0) - 12.0;
+    const double u = dra * 15 * 3600 * cosd(dec) + driftRa * t + peArcsec * sin(2 * M_PI * t / pePeriodS);
+    double v = (s.decDeg - dec) * 3600 - driftDec * t;
+    if (altaz) {  // the camera sits on the alt-az axes: offsets along the horizontal (A) and up (Z)
+      const double q = parOf(ra, dec, t);
+      const double A = u * cos(q) - v * sin(q), Z = u * sin(q) + v * cos(q);
       const double a = rotDeg * M_PI / 180;
-      *x = frameW / 2.0 + (u * cos(a) + mirror * v * sin(a)) / pxArcsec;
-      *y = frameH / 2.0 + (u * sin(a) - mirror * v * cos(a)) / pxArcsec;
+      *x = frameW / 2.0 + (A * cos(a) + mirror * Z * sin(a)) / pxArcsec;
+      *y = frameH / 2.0 + (A * sin(a) - mirror * Z * cos(a)) / pxArcsec;
       return;
     }
-    const double r = ra + driftRa * t + peArcsec * sin(2 * M_PI * t / pePeriodS);
-    const double d = decOut + driftDec * t;
     const double a = rotDeg * M_PI / 180;
-    *x = baseX + (r * cos(a) - mirror * d * sin(a)) / pxArcsec;
-    *y = baseY + (r * sin(a) + mirror * d * cos(a)) / pxArcsec;
+    *x = frameW / 2.0 + (u * cos(a) + mirror * v * sin(a)) / pxArcsec;
+    *y = frameH / 2.0 + (u * sin(a) - mirror * v * cos(a)) / pxArcsec;
   }
   void step(double dt) {
-    if (pc) {
-      const double t = simUs / 1e6;
-      if (slewing) {
-        double f = (t - sT0) / (sT1 - sT0);
-        if (f >= 1) { f = 1; slewing = false; }
-        bRa = fmod(sRa0 + f * sDRa + 48.0, 24.0);
-        bDec = sDec0 + f * sDDec;
-      }
-      // Guide pulses and moves turn the axes at their rate: in RA that's cos(Dec) less on the sky.
-      int dir = -1;
-      double rateX = 0;
-      if (pulseDir >= 0) {
-        if (t >= pulseEnd) pulseDir = -1;
-        else { dir = pulseDir; rateX = pulseDir < 2 ? decX : raPlusX; }
-      }
-      if (altaz && maAxis >= 0) {
-        // Azimuth + moves the pointing along -A (west, on the meridian in the south), on the sky cos(alt) less;
-        // altitude + moves it along Z (up). Back into east and north, then RA and Dec.
-        double ra, dec; actual(&ra, &dec);
-        const double q = parOf(ra, dec, t), alt = altOf(ra, dec, t) * M_PI / 180;
-        const double r = maRate * maRateX * dt;  // deg
-        const double dA = maAxis == 0 ? -r * cos(alt) : 0, dZ = maAxis == 1 ? r : 0;
-        const double du = dA * cos(q) + dZ * sin(q), dv = -dA * sin(q) + dZ * cos(q);
-        bDec += dv;
-        bRa = fmod(bRa + du / 15.0 / cosd(bDec) + 48.0, 24.0);
-      }
-      else if (maAxis == 1) bDec -= maRate * maRateX * dt;  // + on the DEC axis lowers Dec here (as on the AM3N, pier west)
-      if (maAxis == 0 && !altaz) {
-        double r = maRate * maRateX;  // + turns the RA axis west (with tracking): RA falls
-        if (moveAxisReplacesTracking) r -= 15.041 / 3600;  // tracking stops while it moves
-        bRa = fmod(bRa - r / 15.0 * dt + 48.0, 24.0);
-      }
-      if (moveDir >= 0) { dir = moveDir; rateX = slewIdx != 0 ? 8.0 : (dir < 2 && airDecRateX > 0 ? airDecRateX : airRateX); }
-      if (dir >= 0) {
-        const double deg = rateX * 15.04 / 3600 * dt;
-        if (dir == 0) bDec += deg;
-        else if (dir == 1) bDec -= deg;
-        else bRa = fmod(bRa + (dir == 2 ? 1 : -1) * deg / 15.0 + 24.0, 24.0);
-      }
-      return;
+    const double t = simUs / 1e6;
+    if (slewing) {
+      double f = (t - sT0) / (sT1 - sT0);
+      if (f >= 1) { f = 1; slewing = false; }
+      bRa = fmod(sRa0 + f * sDRa + 48.0, 24.0);
+      bDec = sDec0 + f * sDDec;
     }
-    St4* s = St4::instance;
-    if (!s) return;
-    s->simTick();
-    const double sid = 15.04;
-    if (s->simOn(St4::RA_PLUS)) ra += raPlusX * sid * dt;
-    if (s->simOn(St4::RA_MINUS)) ra -= raMinusX * sid * dt;
-    if (decWired) {
-      if (s->simOn(St4::DEC_PLUS)) decGear += decX * sid * dt;
-      if (s->simOn(St4::DEC_MINUS)) decGear -= decX * sid * dt;
+    // Guide pulses and moves turn the axes at their rate: in RA that's cos(Dec) less on the sky.
+    int dir = -1;
+    double rateX = 0;
+    if (pulseDir >= 0) {
+      if (t >= pulseEnd) pulseDir = -1;
+      else { dir = pulseDir; rateX = pulseDir < 2 ? decX : raPlusX; }
     }
-    const double half = decBacklashArcsec / 2;
-    if (decGear - decOut > half) decOut = decGear - half;
-    if (decGear - decOut < -half) decOut = decGear + half;
+    if (altaz && maAxis >= 0) {
+      // Azimuth + moves the pointing along -A (west, on the meridian in the south), on the sky cos(alt) less;
+      // altitude + moves it along Z (up). Back into east and north, then RA and Dec.
+      double ra, dec; actual(&ra, &dec);
+      const double q = parOf(ra, dec, t), alt = altOf(ra, dec, t) * M_PI / 180;
+      const double r = maRate * maRateX * dt;  // deg
+      const double dA = maAxis == 0 ? -r * cos(alt) : 0, dZ = maAxis == 1 ? r : 0;
+      const double du = dA * cos(q) + dZ * sin(q), dv = -dA * sin(q) + dZ * cos(q);
+      bDec += dv;
+      bRa = fmod(bRa + du / 15.0 / cosd(bDec) + 48.0, 24.0);
+    }
+    else if (maAxis == 1) bDec -= maRate * maRateX * dt;  // + on the DEC axis lowers Dec here (as on the AM3N, pier west)
+    if (maAxis == 0 && !altaz) {
+      double r = maRate * maRateX;  // + turns the RA axis west (with tracking): RA falls
+      if (moveAxisReplacesTracking) r -= 15.041 / 3600;  // tracking stops while it moves
+      bRa = fmod(bRa - r / 15.0 * dt + 48.0, 24.0);
+    }
+    if (moveDir >= 0) { dir = moveDir; rateX = slewIdx != 0 ? 8.0 : (dir < 2 && airDecRateX > 0 ? airDecRateX : airRateX); }
+    if (dir >= 0) {
+      const double deg = rateX * 15.04 / 3600 * dt;
+      if (dir == 0) bDec += deg;
+      else if (dir == 1) bDec -= deg;
+      else bRa = fmod(bRa + (dir == 2 ? 1 : -1) * deg / 15.0 + 24.0, 24.0);
+    }
   }
 } W;
 
@@ -985,13 +943,13 @@ struct Scenario {
   void (*setupWorld)(World&);
   double runS;
   std::vector<Event> events;
-  bool raOnly = false;
+  bool unused1 = false;            // was RA only (ST-4, taken out 25 Dec 2026): kept so the rows below line up
   // Expectations
   bool expectCal = true;           // calibration should succeed
-  double expectBacklashS = -1;     // DEC backlash measured near this (s), -1 = don't check
+  double unused2 = -1;             // was the DEC backlash (ST-4)
   double maxHoldArcmin = 1.0;      // RMS error while holding, last half of the run
   const char* expectLog = nullptr; // a log line that must appear
-  bool pc = false;                 // PC mode: the finder finds the Sun itself through Alpaca
+  bool pc = false;                 // always true now: the finder finds the Sun itself through Alpaca
   bool air = false;                // ...through the ASIAIR instead (needs pc too)
   bool stopsHolding = false;       // the finder is meant to stop while holding: no holding error to check
   bool indi = false;               // ...through an INDI server instead (needs pc too)
@@ -1005,7 +963,6 @@ struct Scenario {
 
 static std::vector<std::string> logSeen;
 static double firstCentredS = -1;
-static bool simRaOnly = false;  // when it first reported "Centred"
 static double nowS() { return simUs / 1e6; }
 
 static uint32_t seenLog = 0;
@@ -1013,18 +970,12 @@ static void runLoop(double untilS, std::vector<Event>& ev, size_t& next, std::ve
   while (nowS() < untilS) {
     while (next < ev.size() && nowS() >= ev[next].t) {
       Event& e = ev[next++];
-      if (e.kind == 0) { W.inView = true; W.baseX = targetX() + e.a; W.baseY = targetY() + e.b; W.ra = W.decGear = W.decOut = 0; W.decGear = 0; }
-      if (e.kind == 1 && W.pc) { W.alignE += e.a * W.pxArcsec / 3600; W.alignN -= e.b * W.pxArcsec / 3600; }
-      else if (e.kind == 1) { W.baseX += e.a; W.baseY += e.b; }
-      if (e.kind == 2 && W.pc) {
+      if (e.kind == 0) { W.inView = true; }
+      if (e.kind == 1) { W.alignE += e.a * W.pxArcsec / 3600; W.alignN -= e.b * W.pxArcsec / 3600; }
+      if (e.kind == 2) {
         // Meridian flip: the mount changes side, and the picture turns 180 degrees.
         W.pier ^= 1; W.rotDeg += 180;
         W.alignE += e.a * W.pxArcsec / 3600; W.alignN += e.b * W.pxArcsec / 3600;
-      } else if (e.kind == 2) {
-        // Meridian flip: the GoTo puts the Sun back near where it was, but the picture is now turned 180 degrees.
-        double x, y; W.pos(&x, &y);
-        W.rotDeg += 180; W.ra = W.decGear = W.decOut = 0; W.driftRa = W.driftDec = W.peArcsec = 0;
-        W.baseX = x + e.a; W.baseY = y + e.b;
       }
       if (e.kind == 3) { W.tracking = false; W.driftRa += 15.04; }
       if (e.kind == 4) { W.lat = e.a; W.lon = e.b; }        // the ASIAIR app connects and sets the site
@@ -1070,7 +1021,6 @@ static void runLoop(double untilS, std::vector<Event>& ev, size_t& next, std::ve
         double x, y; W.pos(&x, &y);
         const double ex = x - targetX(), ey = y - targetY();
         double e = sqrt(ex * ex + ey * ey);
-        if (simRaOnly) { const double a = W.rotDeg * M_PI / 180; e = fabs(ex * cos(a) + ey * sin(a)); }  // along RA only
         errs->push_back(e * W.pxArcsec / 60);
       }
     }
@@ -1094,13 +1044,12 @@ static int runScenario(const Scenario& sc, bool verbose) {
   cfg.targetX = 158.0f; cfg.targetY = 121.0f;  // target already set (first-time setup done)
   if (sc.expectMain) cfg.targetX = cfg.targetY = -1;  // first-time setup: the main camera check sets it
   saveSettings();
-  if (sc.raOnly) setRaOnly(true);
   setVisual(W.mainMode == 4);
   shootForget();
   setAirKey(W.mainKey ? "-----BEGIN PRIVATE KEY-----\nsim\n-----END PRIVATE KEY-----\n" : "");
   mainUserSubs = mainFinderSubs = 0;
-  if (sc.pc) {
-    W.pc = true;
+  if (!sc.pc) { printf("%s: not a WiFi scenario\n", sc.name); return 1; }
+  {
     W.inView = true;  // the geometry decides whether the Sun is in the frame
     if (W.epoch0 == 0) W.epoch0 = sunDaysFromCivil(2026, 12, 6) * 86400.0 + 11.5 * 3600;  // 6 Dec, 11:30 UTC
     if (W.moon && W.epoch0 == sunDaysFromCivil(2026, 12, 6) * 86400.0 + 11.5 * 3600)
@@ -1124,7 +1073,6 @@ static int runScenario(const Scenario& sc, bool verbose) {
     if (W.pageMountType) { prefs.begin("solarfinder", false); prefs.putInt("mounttype", W.pageMountType); prefs.end(); }
   }
   if (W.followAgoS >= 0) followSave((uint32_t)(W.epoch0 - W.followAgoS));  // as if from before a power cut
-  simRaOnly = sc.raOnly;
   // Press Start, then the GoTo brings the Sun into view (in PC mode, the finder slews there itself).
   seenLog = logSeq;
   setNightMoves((W.moon || W.planet >= 0) && !W.nightOff);
@@ -1141,7 +1089,6 @@ static int runScenario(const Scenario& sc, bool verbose) {
   const double lastEvent = ev.empty() ? 0 : ev.back().t;
   runLoop(sc.runS, ev, next, &errs, std::max(sc.runS * 0.6, lastEvent + 0.6 * (sc.runS - lastEvent)));
 
-  if (getenv("SIM_DEBUGCR")) { LegFit f = calFitLeg(); printf("cr.n=%d cum=%u dead=%.2f v=%.4f,%.4f\n", cr.n, cr.cumMs, f.t0, f.vx, f.vy); for (int i = 0; i < cr.n; i++) printf("  %.1f %.2f %.2f\n", cr.t[i], cr.x[i], cr.y[i]); }
   // Results
   const float k = arcsecPerPx() / SIDEREAL_ARCSEC_PER_S;
   const bool calOk = cal.valid;
@@ -1155,19 +1102,13 @@ static int runScenario(const Scenario& sc, bool verbose) {
   if (calOk != sc.expectCal) { snprintf(b, sizeof b, "calibration %s", calOk ? "succeeded (expected to fail)" : "failed"); fails.push_back(b); }
   if (sc.expectCal && calOk && !W.pulsesIgnored && !W.pulsesRefused && W.canPulse) {  // MoveAxis speeds are measured: holding is the test there
     const double tol = 0.12 + (fabs(W.driftRa) + fabs(W.driftDec) + W.peArcsec * 2 * M_PI / W.pePeriodS) / (15.04 * W.decX);
-    double wantRa = W.raPlusX, wantDec = W.decX;
-    if (sc.pc) {  // PC mode takes the rates from the driver; RA on the sky shrinks with cos(Dec)
+    double wantRa, wantDec;
+    {  // PC mode takes the rates from the driver; RA on the sky shrinks with cos(Dec)
       double ra, dec; W.actual(&ra, &dec);
       wantRa = W.reportRateX * World::cosd(dec); wantDec = sc.air && W.airDecRateX > 0 ? W.airDecRateX : W.reportRateX;
     }
     if (fabs(raRate - wantRa) > tol * wantRa) { snprintf(b, sizeof b, "RA rate %.2fx, expected %.2fx", raRate, wantRa); fails.push_back(b); }
-    if (!sc.raOnly && fabs(decRate - wantDec) > tol * wantDec) { snprintf(b, sizeof b, "DEC rate %.2fx, expected %.2fx", decRate, wantDec); fails.push_back(b); }
-  }
-  const double trueBl = W.decBacklashArcsec / (W.decX * 15.04);
-  // Resolution: about 0.3 px of movement (seeing noise on the start and end positions) at guide speed.
-  const double blTol = std::max(1.0 + 0.15 * sc.expectBacklashS, 0.3 * W.pxArcsec / (W.decX * 15.04));
-  if (sc.expectBacklashS >= 0 && fabs(decBacklashMs / 1000.0 - sc.expectBacklashS) > blTol) {
-    snprintf(b, sizeof b, "backlash measured %.1f s, true %.1f s", decBacklashMs / 1000.0, trueBl); fails.push_back(b);
+    if (fabs(decRate - wantDec) > tol * wantDec) { snprintf(b, sizeof b, "DEC rate %.2fx, expected %.2fx", decRate, wantDec); fails.push_back(b); }
   }
   if (sc.expectCal && !sc.stopsHolding && (rms < 0 || rms > sc.maxHoldArcmin)) { snprintf(b, sizeof b, "holding error %.2f' RMS (limit %.1f')", rms, sc.maxHoldArcmin); fails.push_back(b); }
   // Without a meridian flip, a "wrong way" recalibration is a false alarm.
@@ -1216,49 +1157,15 @@ static int runScenario(const Scenario& sc, bool verbose) {
   }
   char cen[16] = "  -";
   if (firstCentredS >= 0) snprintf(cen, sizeof cen, "%3.0f min", firstCentredS / 60);
-  printf("%-13s %-4s cal %-3s RA %.2fx DEC %.2fx  backlash %4.1f s (true %4.1f)  centred at %s  hold %4.2f' RMS %4.2f' max\n"
+  printf("%-13s %-4s cal %-3s RA %.2fx DEC %.2fx  centred at %s  hold %4.2f' RMS %4.2f' max\n"
          "              %s\n",
-         sc.name, fails.empty() ? "PASS" : "FAIL", calOk ? "ok" : "no", raRate, decRate, decBacklashMs / 1000.0, trueBl,
+         sc.name, fails.empty() ? "PASS" : "FAIL", calOk ? "ok" : "no", raRate, decRate,
          cen, rms < 0 ? 0 : rms, mx, sc.what);
   for (auto& f : fails) printf("               - %s\n", f.c_str());
   return fails.empty() ? 0 : 1;
 }
 
 static const Scenario SCENARIOS[] = {
-  {"basic", "EQ mount, camera turned 30 deg, 0.5x, Sun 40 px off after the GoTo",
-   [](World& w) { w.rotDeg = 30; }, 3600, {{5, 0, 40, -25}}},
-  {"rotated", "camera turned 125 deg and mirrored (other side of the pier)",
-   [](World& w) { w.rotDeg = 125; w.mirror = -1; }, 3600, {{5, 0, -35, 30}}},
-  {"slow-guide", "0.25x guide speed, RA- slower (0.25x vs 0.75x RA+)",
-   [](World& w) { w.raPlusX = 0.75; w.raMinusX = 0.25; w.decX = 0.25; }, 6000, {{5, 0, 30, 20}}},
-  {"fast-guide", "1x guide speed",
-   [](World& w) { w.raPlusX = w.raMinusX = w.decX = 1.0; }, 2400, {{5, 0, 50, 40}}},
-  {"backlash", "DEC backlash 5 s at 0.5x (37.6 arcsec), plus DEC drift",
-   [](World& w) { w.decBacklashArcsec = 0.5 * 15.04 * 5; w.driftDec = 0.4; }, 3600, {{5, 0, 30, -30}},
-   false, true, 5.0},
-  {"big-backlash", "DEC backlash 20 s at 0.5x",
-   [](World& w) { w.decBacklashArcsec = 0.5 * 15.04 * 20; w.driftDec = -0.3; }, 4800, {{5, 0, -30, 25}},
-   false, true, 20.0},
-  {"drift-pe", "poor polar alignment and 15 arcsec periodic error",
-   [](World& w) { w.driftRa = 0.6; w.driftDec = 0.8; w.peArcsec = 15; }, 3600, {{5, 0, 25, 25}}},
-  {"ra-only", "tracker with no DEC drive, RA only on",
-   [](World& w) { w.decWired = false; w.rotDeg = 60; }, 3000, {{5, 0, 15 + 1.3, 26 - 0.75}}, true, true, -1, 1.0},
-  {"ra-only-dec", "tracker, RA only, Sun 6 px off in DEC: centres along RA, says to set DEC by hand",
-   [](World& w) { w.decWired = false; w.rotDeg = 60; }, 3000, {{5, 0, 15 - 5.2, 26 + 3}}, true, true, -1, 1.0, "Adjust DEC by hand"},
-  {"ra-only-flip", "tracker, RA only, meridian flip while holding: recalibrates by itself",
-   [](World& w) { w.decWired = false; w.rotDeg = 60; }, 4800, {{5, 0, 16.3, 25.2}, {1800, 2, 12, 20}}, true, true, -1, 1.0, "moved the wrong way"},
-  {"hold-drift", "long hold against strong drift: no false wrong-way alarms",
-   [](World& w) { w.driftRa = 1.5; w.driftDec = -1.2; w.peArcsec = 20; w.pePeriodS = 600; }, 7200, {{5, 0, 20, 15}}, false, true, -1, 1.0},
-  {"no-dec-drive", "tracker with no DEC drive, RA only off: calibration must fail clearly",
-   [](World& w) { w.decWired = false; }, 1500, {{5, 0, 30, 10}}, false, false, -1, 99, "DEC+ moved the sun only"},
-  {"bump", "mount knocked 40 px while holding: waits, then takes over again",
-   [](World& w) {}, 5400, {{5, 0, 30, 20}, {2400, 1, 40, -15}}, false, true, -1, 1.0, "the mount was moved"},
-  {"flip", "meridian flip while holding (picture turns 180 deg): recalibrates by itself",
-   [](World& w) { w.rotDeg = 10; }, 5400, {{5, 0, 30, 20}, {2400, 2, 15, -10}}, false, true, -1, 1.0, "moved the wrong way"},
-  {"seeing", "bad seeing: the Sun's centre jitters 0.5 px",
-   [](World& w) { w.seeingPx = 0.5; }, 3600, {{5, 0, 30, 20}}, false, true, -1, 1.5},
-  {"seeing-flip", "bad seeing and a meridian flip: the wrong-way check is slower but still recalibrates",
-   [](World& w) { w.seeingPx = 0.5; w.rotDeg = 10; }, 6000, {{5, 0, 30, 20}, {2400, 2, 15, -10}}, false, true, -1, 1.5, "moved the wrong way"},
   // PC mode: the finder finds the Sun itself (6 Dec, 11:30 UTC, near London: the Sun at about 15 deg).
   {"pc-basic", "PC mode: mount pointed north by eye (2 deg E, 1.5 deg S out), Find, calibrate by slews, hold",
    [](World& w) { w.rotDeg = 30; }, 2400, {}, false, true, -1, 1.0, "Calibration saved", true},
@@ -1550,9 +1457,6 @@ static const Scenario SCENARIOS[] = {
   {"main-visual", "visual, ASIAIR mount: asked about the eyepiece (30' field, 20' off, mirrored by a diagonal), then centred by eye with the arrows, Done",
    [](World& w) { w.rotDeg = 30; w.mainMode = 4; w.mainOffE = 14; w.mainOffN = -14; w.mainFieldArcmin = 30; w.mainFlip = -1; w.mainRot = 130; }, 3600, {}, false, true, -1, 1.0,
    "Framing saved", true, true, false, false, 2},
-  {"main-st4", "setup with ST-4: start with no target, calibrate, hold the middle, the user answers; main camera 20' off",
-   [](World& w) { w.rotDeg = 30; w.mainMode = 3; w.mainOffE = 14; w.mainOffN = -14; w.mainFieldArcmin = 30; }, 5400, {{5, 0, 30, -20}}, false, true, -1, 1.0,
-   "is in your main camera", false, false, false, false, 1},
   // The finder's own WiFi (Mount.ino apKeep): off once the second network and the mount link work, with safety nets.
   {"ap-off", "SolarFinder WiFi: no phone on it, mount linked, finder stopped: turns itself off",
    [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}, {1500, 5, 0, 0}}, false, true, -1, 99, "SolarFinder WiFi off", true, true, true,
@@ -1607,8 +1511,64 @@ static int replaySubs(const char* path) {
   return subs ? 0 : 1;
 }
 
+// Requests to the finder's real page routes, from its own page, a script and another website (WebGuard.h):
+//   ./run.sh web
+static int webTest() {
+  int fails = 0;
+  auto check = [&](bool ok, const char* what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; };
+  for (int& p : simPinLevel) p = 1;
+  setup();
+  const char *OWN = "http://sft.local", *EVIL = "https://example.com";
+  typedef std::map<std::string, std::string> A;
+  auto told = [&](const char* o, HTTPMethod m) { webTodoN = 0; const int c = server.request(m, "/cmd", {{"do", "start"}}, o); return c == 200 && webTodoN == 1; };
+  check(told(OWN, HTTP_POST), "/cmd start: own page");
+  check(told("", HTTP_POST), "/cmd start: a script (POST, no Origin)");
+  check(!told(EVIL, HTTP_POST) && server.lastCode == 403, "/cmd start: another website refused, nothing noted to do");
+  check(!told("", HTTP_GET) && server.lastCode == 403, "/cmd start: a hidden picture (GET) refused");
+  check(!told(EVIL, HTTP_OPTIONS) && server.lastCode == 403, "/cmd start: another website's preflight (OPTIONS) doesn't do it");
+  check(!told("null", HTTP_POST), "/cmd start: a page that hides its address refused");
+  webTodoN = 0;
+  check(server.request(HTTP_POST, "/cmd", {{"do", "stop"}}, "http://192.168.4.1", "192.168.4.1") == 200 && webTodoN == 1, "/cmd stop: own page at 192.168.4.1");
+  webTodoN = 0; stopAsked = false;
+  setFilmCheck(false);
+  server.request(HTTP_POST, "/set", {{"filmcheck", "1"}}, EVIL); check(!filmCheck && server.lastCode == 403, "/set: another website refused, setting unchanged");
+  server.request(HTTP_GET, "/set", {{"filmcheck", "1"}}, ""); check(!filmCheck && server.lastCode == 403, "/set: GET refused, setting unchanged");
+  server.request(HTTP_POST, "/set", {{"filmcheck", "1"}}, OWN); check(filmCheck && server.lastCode == 200, "/set: own page changes it");
+  setFilmCheck(false);
+  check(server.request(HTTP_POST, "/airkey", A(), EVIL) == 403, "/airkey: another website refused");
+  check(server.request(HTTP_POST, "/airkey", A(), OWN) != 403, "/airkey: own page gets through");
+  check(server.request(HTTP_POST, "/scan", {{"what", "wifi"}, {"start", "1"}}, EVIL) == 403, "/scan start: another website refused");
+  check(server.request(HTTP_GET, "/scan", {{"what", "wifi"}, {"start", "1"}}, "") == 403, "/scan start: GET refused");
+  check(server.request(HTTP_POST, "/scan", {{"what", "wifi"}, {"start", "1"}}, OWN) != 403, "/scan start: own page gets through");
+  check(server.request(HTTP_GET, "/scan", {{"what", "wifi"}}, "") != 403, "/scan progress: the page's GET gets through");
+  Update.begins = 0;
+  check(server.request(HTTP_POST, "/update", A(), EVIL) == 403 && !Update.begins && !updating, "/update: another website refused before a byte is written");
+  check(server.request(HTTP_POST, "/update", A(), OWN) != 403 && Update.begins == 1, "/update: own page starts the update");
+  check(server.request(HTTP_POST, "/update", A(), "") != 403 && Update.begins == 2, "/update: curl starts the update");
+  check(server.request(HTTP_GET, "/", A(), "") == 200, "the page opens");
+  check(server.request(HTTP_GET, "/status", A(), "") == 200, "/status reads");
+  // The status light while idle (25 Dec 2026): a WiFi problem shows before first-time setup is done, a problem stop before a WiFi wait.
+  auto light = [&](const char* want, const char* what) { const Look l = statusLook(); check(!strcmp(l.word, want), what); };
+  const float tx = cfg.targetX, ty = cfg.targetY; const bool up = simStaUp; const PcConfig was = pc;
+  char why[sizeof(lastStopWhy)]; strlcpy(why, lastStopWhy, sizeof(why));
+  mode = Mode::IDLE; lastStopWhy[0] = 0; const bool wasAuto = autoStart; autoStart = false;
+  cfg.targetX = -1; pc.ssid[0] = 0; simStaUp = false;
+  light("SET UP", "light: new finder, no WiFi chosen: set up");
+  strlcpy(pc.ssid, "garden", sizeof(pc.ssid));
+  light("NO WIFI", "light: new finder, its WiFi out of range");
+  staRefusals = 2; light("WIFI PASS", "light: new finder, password refused");
+  simStaUp = true; light("SET UP", "light: new finder, on its WiFi: set up");
+  cfg.targetX = 100; cfg.targetY = 100; light("READY", "light: set up, on its WiFi: ready");
+  simStaUp = false; staRefusals = 0; light("NO WIFI", "light: set up, its WiFi out of range");
+  strlcpy(lastStopWhy, "Lost the Sun", sizeof(lastStopWhy)); light("STOPPED", "light: stopped with a problem, WiFi out of range");
+  autoStart = wasAuto; cfg.targetX = tx; cfg.targetY = ty; simStaUp = up; pc = was; staRefusals = 0; strlcpy(lastStopWhy, why, sizeof(lastStopWhy));
+  printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
+  return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
   if (argc > 2 && !strcmp(argv[1], "replay")) return replaySubs(argv[2]);
+  if (argc > 1 && !strcmp(argv[1], "web")) return webTest();
   const char* only = argc > 1 ? argv[1] : nullptr;
   const bool verbose = argc > 2 && !strcmp(argv[2], "-v");
   int fails = 0, n = 0;

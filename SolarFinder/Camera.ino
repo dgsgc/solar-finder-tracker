@@ -1,6 +1,6 @@
 // Camera: start-up, exposure, frame size, and capture plus Sun detection.
 //
-// With PSRAM (the S3, or an ESP32-CAM whose PSRAM works) the camera runs in its own task on the other
+// With PSRAM (always, on the S3) the camera runs in its own task on the other
 // core: it grabs, finds the Sun and sets the exposure continuously, and publishes the newest result.
 // The main loop (web server, guiding) then never waits for the camera, except when it asks for a
 // frame exposed after a move ("fresh"). Without PSRAM there is one frame buffer in internal RAM and
@@ -133,12 +133,8 @@ bool initCamera() {
   c.pin_d4 = CAM_Y6; c.pin_d5 = CAM_Y7; c.pin_d6 = CAM_Y8; c.pin_d7 = CAM_Y9;
   c.pin_xclk = CAM_XCLK; c.pin_pclk = CAM_PCLK; c.pin_vsync = CAM_VSYNC; c.pin_href = CAM_HREF;
   c.pin_sccb_sda = CAM_SIOD; c.pin_sccb_scl = CAM_SIOC;
-  c.pin_pwdn = CAM_PWDN; c.pin_reset = CAM_RESET;
-#if CONFIG_IDF_TARGET_ESP32S3
-  c.xclk_freq_hz = 20000000;  // S3: trial 7 Dec 2026 (10 MHz gave 3 frames/s at 640x480)
-#else
-  c.xclk_freq_hz = 10000000;  // 10 MHz: more reliable than 20 MHz for raw (non-JPEG) frames on the ESP32-CAM
-#endif
+  c.pin_pwdn = -1; c.pin_reset = -1;  // not on this board: only cutting the power resets the camera
+  c.xclk_freq_hz = 20000000;  // 10 MHz gave 3 frames/s at 640x480 (7 Dec 2026)
   c.pixel_format = PIXFORMAT_GRAYSCALE;
   c.frame_size = FRAME_OPTIONS[frameIdx].size;
   c.jpeg_quality = 12;
@@ -148,20 +144,18 @@ bool initCamera() {
   if (psramFound()) { c.fb_location = CAMERA_FB_IN_PSRAM; c.fb_count = 3; }
   else              { c.fb_location = CAMERA_FB_IN_DRAM;  c.fb_count = 1; }
 
-  // Power-cycle the sensor first. After a software restart (e.g. a firmware update) the OV2640 can
-  // be left in a state where it isn't detected (error 0x106) until it is powered down.
   esp_err_t err = ESP_FAIL;
   for (int attempt = 0; attempt < 2 && err != ESP_OK; attempt++) {
-    if (CAM_PWDN >= 0) {
-      pinMode(CAM_PWDN, OUTPUT);
-      digitalWrite(CAM_PWDN, HIGH);  // powered down
-      delay(attempt ? 300 : 50);
-      digitalWrite(CAM_PWDN, LOW);
-      delay(50);
-    }
     err = esp_camera_init(&c);
     if (err != ESP_OK && !attempt) { logMsg("Camera init failed (0x%x), retrying", err); esp_camera_deinit(); }
   }
+#ifndef SFT_SIM
+  // The camera's clock pin, driven as gently as it goes. At the usual strength its 20 MHz clock drowned the board's own WiFi
+  // (25 Dec 2026: replies lost and pages of 1 to 8 s; 0.1 s like this, every time it was switched back and forth). It stays
+  // running through a software restart, so only a full reset or this quietens it. Set after every start (that puts it back), and
+  // after a failed one too: the clock runs on.
+  gpio_set_drive_capability((gpio_num_t)CAM_XCLK, GPIO_DRIVE_CAP_0);
+#endif
   if (err != ESP_OK) {
     // 0x105 nothing answered; 0x106 something answered that isn't a camera (no camera: the lines float).
     if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NOT_SUPPORTED)
@@ -206,7 +200,6 @@ void stopCamera() {
   camUnlock();
   camTaskMode = false;
   esp_camera_deinit();
-  if (CAM_PWDN >= 0) digitalWrite(CAM_PWDN, HIGH);  // camera off, so it starts clean
 }
 
 // Changes the frame size: restarts the camera. The target and calibration are in pixels, so the
@@ -267,8 +260,8 @@ static void camTask(void*) {
     camUnlock();
     camHurry = false;
     vTaskDelay(1);  // let the idle task run (watchdog)
-    // Relaxed: the next frame when one is asked for (camHurry), within 1 s while the live view is open, else 3 s.
-    for (int i = 0; camRelax && !camHurry && camTaskRun && i < (millis() - camViewMs < 5000 ? 50 : 150); i++) vTaskDelay(pdMS_TO_TICKS(20));
+    // Relaxed: the next frame when one is asked for (camHurry), within 0.2 s while the live view is open, else 3 s.
+    for (int i = 0; camRelax && !camHurry && camTaskRun && i < (millis() - camViewMs < 5000 ? 10 : 150); i++) vTaskDelay(pdMS_TO_TICKS(20));
   }
   camTaskH = nullptr;
   vTaskDelete(nullptr);

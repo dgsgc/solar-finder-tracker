@@ -14,12 +14,11 @@ Arduino firmware for the Solar Finder & Tracker on an ESP32-S3 camera board with
    with an ASIAIR, the finder reads the saved Preview's thumbnail from the ASIAIR's file share.
 
 The mount routes (`docs/mount-modes.md`): ASIAIR (its mount commands on port 4400), PC (ASCOM Alpaca,
-through ASCOM Remote; `docs/pc-setup.md`) and INDI (port 7624; `docs/indi-mode.md`). An ST-4 relay route
-exists in the code but is off in the release build (`HAS_ST4` in `Config.h`).
+through ASCOM Remote; `docs/pc-setup.md`) and INDI (port 7624; `docs/indi-mode.md`).
 
 ## Build
 ```bash
-arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB" --libraries ../lib .
+arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB" .
 ```
 Use `PSRAM=enabled` instead of `opi` for a board with quad PSRAM. Release images: `tools/build_release.sh`.
 Updates also go over Wi-Fi: the finder's page, Settings → Advanced (the `-app.bin` image).
@@ -40,19 +39,23 @@ its page and keeps the details in its own flash.
 | `MountIndi.ino`, `IndiParse.h` | INDI mode (port 7624) |
 | `Improv.ino`, `ImprovPacket.h` | Wi-Fi setup over the USB lead (`tools/wifi_setup.py`) |
 | `QuickServer.h` | The web server, without its long waits on idle or slow phones |
+| `WebGuard.h` | Ignores commands sent by other websites |
 | `SkyBody.h`, `MoonPos.h`, `MoonLimb.*`, `PlanetPos.h`, `PointFind.*`, `NightBench.ino` and the star and planet tables | The Moon and planets: off unless `NIGHT_TEST` is 1, not tested yet on the sky |
 | `Scan.ino` | Setup helpers: the Wi-Fi list and the search for the mount on the network |
 | `MainCam.ino`, `MainView.*` | The main-camera check and what a sub shows |
 | `Thumbs.ino`, `SmbMini.*` | Reading the ASIAIR's saved Preview thumbnails over its file share (a small SMB2 guest reader) |
 | `Voice.ino`, `VoiceTracks.h` | The optional voice: a DFPlayer Mini on GPIO44 plays the phrases on its microSD (`tools/voice/`) |
-| `Page.h` | The phone page (HTML, CSS and script) |
-| `Controls.ino` | The status light (the board's RGB light), and the knob, buttons and buzzer of the optional screen build |
-| `Tft.ino`, `Panel.ino` | The optional screens (2.4″ TFT, 128 × 64 OLED) |
+| `Page.h`, `PageGz.h` | The phone page (HTML, CSS and script), and the same page compressed: run `tools/pack_page.py` after every change to `Page.h` |
+| `Controls.ino` | The status light (the board's RGB light) |
 | `Factory.ino` | A per-unit check over USB serial |
 
 ## Serial commands (USB, 115200)
-`status`, `say N` and `vol N` (voice), `pulse ra+ 3000` (relay builds), `factory` (the unit check).
+`status`, `say N` and `vol N` (voice), `net` (the Wi-Fi link), `factory` (the unit check).
+
+## If you use another camera board
+`initCamera()` drives the camera's clock pin as gently as it goes. At the usual strength that clock drowns the
+board's own Wi-Fi, and the page takes seconds to open. Keep that line, and check the Wi-Fi with the camera running.
 
 ## Test on a computer
-`tools/sim/run.sh` compiles this firmware unchanged (apart from the screen code) against a pretend mount,
-camera and Sun, and runs 132 scenarios. See `tools/sim/README.md`.
+`tools/sim/run.sh` compiles this firmware unchanged (apart from the network scans) against a pretend mount,
+camera and Sun, and runs 115 scenarios. See `tools/sim/README.md`.

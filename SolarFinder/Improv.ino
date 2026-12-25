@@ -67,7 +67,7 @@ static void impHandle() {
       else impByte(improv::TYPE_STATE, improv::STATE_READY);
       return;
     case improv::CMD_INFO: {
-      const char* s[] = {"SFT Solar Finder & Tracker", FW_VERSION, BOARD_S3 ? "ESP32-S3" : "ESP32", HOST_NAME};
+      const char* s[] = {"SFT Solar Finder & Tracker", FW_VERSION, BOARD_NAME, HOST_NAME};
       impResult(improv::CMD_INFO, s, 4);
       return;
     }

@@ -940,7 +940,7 @@ void mcFrame(int dir, float arcmin) {
     // Pointing north = the Sun held further along DEC+'s picture direction; west = along RA+'s.
     // PC mode: from the test slews' north and east (on an alt-az mount holding with MoveAxis, RA+ and DEC+ are
     // azimuth and altitude moves).
-    const bool sky = pcMode() && (cal.nX != 0 || cal.nY != 0) && (cal.eX != 0 || cal.eY != 0);
+    const bool sky = (cal.nX != 0 || cal.nY != 0) && (cal.eX != 0 || cal.eY != 0);
     const float rX = sky ? -cal.eX : cal.raX, rY = sky ? -cal.eY : cal.raY, dX = sky ? cal.nX : cal.decX, dY = sky ? cal.nY : cal.decY;
     const float rl = max(1e-6f, hypotf(rX, rY)), dl = max(1e-6f, hypotf(dX, dY));
     const float nx = dX / dl, ny = dY / dl, wx = rX / rl, wy = rY / rl;

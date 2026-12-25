@@ -100,7 +100,6 @@ static char alBuf[1600];  // last reply body
 // PC mode in the wide sense: the finder moves the mount over the network, through the PC's ASCOM
 // driver (Alpaca), through the ASIAIR (MountAir.ino) or through an INDI server (MountIndi.ino, which
 // answers the same Alpaca requests). Everything below works for all three.
-bool pcMode() { return pc.drive != (uint8_t)Drive::ST4; }
 static bool pierAsked = false;  // sideofpier errored: the driver has none
 bool pcHasPier() { return al.canPier; }
 // Each loop: ends a timed ASIAIR or MoveAxis move on time, and reads the INDI server's updates.
@@ -117,7 +116,7 @@ void pcLoad() {
   PcConfig c;
   if (prefs.getBytes("pc", &c, sizeof(c)) == sizeof(c) && c.version == PC_CONFIG_VERSION) pc = c;
   prefs.end();
-  if (!HAS_ST4 && pc.drive == (uint8_t)Drive::ST4) pc.drive = (uint8_t)Drive::ASIAIR;  // phone-only build: ASIAIR first
+  if (pc.drive < 1 || pc.drive > 3) pc.drive = (uint8_t)Drive::ASIAIR;  // 0: ST-4, taken out
 }
 void pcSave() { prefs.begin("solarfinder", false); prefs.putBytes("pc", &pc, sizeof(pc)); prefs.end(); }
 
@@ -130,6 +129,54 @@ static int pcPrevRate = -1;  // Alpaca tracking rate before the finder set Solar
 void airTrackRestore();
 bool apIsOn = true, apStay = false;  // the finder's own WiFi (below)
 static bool staResting = false;
+// 24 Dec 2026: a look first, and a join only if the network is there. A try at one that isn't kept the radio off
+// SolarFinder's channel for 20 s, and phones couldn't join it. A look asks for the network by name (so a hidden one
+// answers too) on every channel, about 2 s, twice; every sixth is a full try all the same, in case the looks miss it.
+static int staLook = 0;  // 0 not looking, 1 first look, 2 waiting for the second, 3 second look
+static uint32_t staLookMs = 0;
+constexpr int STA_FULL_EVERY = 6;
+// The USB command "net" (24 Dec 2026, the page slow or not loading on an iPhone): who is on the SolarFinder WiFi, how
+// strongly, and whether anything asks for the page. "net channel N" moves SolarFinder to another channel until the next
+// power-up (phones drop off and join again).
+#ifndef SFT_SIM
+#include <esp_wifi.h>
+static volatile uint32_t apJoins = 0, apLeaves = 0, apAddresses = 0, apLastJoin = 0, apLastLeave = 0;
+static volatile uint8_t apLeaveWhy = 0;
+void netWatch() {
+  WiFi.onEvent([](arduino_event_id_t id, arduino_event_info_t i) {
+    if (id == ARDUINO_EVENT_WIFI_AP_STACONNECTED) { apJoins = apJoins + 1; apLastJoin = millis(); }
+    else if (id == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) { apLeaves = apLeaves + 1; apLastLeave = millis(); apLeaveWhy = i.wifi_ap_stadisconnected.reason; }
+    else if (id == ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED) apAddresses = apAddresses + 1;
+  });
+}
+void netCmd(const String& a) {
+  if (a.startsWith("channel ")) {
+    const int c = a.substring(8).toInt();
+    if (c < 1 || c > 13 || !apIsOn || WiFi.status() == WL_CONNECTED) { Serial.println("NET channel 1 to 13, with SolarFinder on and no other WiFi joined"); return; }
+    WiFi.softAP(AP_SSID, AP_PASSWORD, c);
+  }
+  uint8_t ch = 0; wifi_second_chan_t second;
+  esp_wifi_get_channel(&ch, &second);
+  wifi_sta_list_t l = {};
+  esp_wifi_ap_get_sta_list(&l);
+  wifi_ap_record_t home = {};
+  if (esp_wifi_sta_get_ap_info(&home) == ESP_OK) {
+    wifi_bandwidth_t w = WIFI_BW_HT20;
+    esp_wifi_get_bandwidth(WIFI_IF_STA, &w);
+    Serial.printf("NET home rssi=%d ch=%u bw=%d\n", home.rssi, home.primary, w == WIFI_BW_HT40 ? 40 : 20);
+  }
+  const uint32_t now = millis();
+  Serial.printf("NET t=%lu ch=%u search=%d phones=%d", (unsigned long)now / 1000, ch, pc.ssid[0] && (!staResting || staLook) && WiFi.status() != WL_CONNECTED, l.num);
+  for (int i = 0; i < l.num; i++) Serial.printf(" rssi=%d", l.sta[i].rssi);
+  Serial.printf(" joins=%lu leaves=%lu why=%u addresses=%lu joined=%lus left=%lus asked=%lu last=%lus pages=%lu lastpage=%lus gone=%lu stuck=%lu pushed=%lu\n", (unsigned long)apJoins, (unsigned long)apLeaves,
+                apLeaveWhy, (unsigned long)apAddresses, apJoins ? (unsigned long)(now - apLastJoin) / 1000 : 0, apLeaves ? (unsigned long)(now - apLastLeave) / 1000 : 0,
+                (unsigned long)server.asked, server.asked ? (unsigned long)(now - server.askedMs) / 1000 : 0, (unsigned long)server.pages,
+                server.pages ? (unsigned long)(now - server.pagesMs) / 1000 : 0, (unsigned long)server.gone_, (unsigned long)server.stuck, (unsigned long)server.pushed);
+}
+#else
+void netWatch() {}
+void netCmd(const String&) {}
+#endif
 // After STA_FAST_TRIES failed tries a minute apart, it tries every 5 minutes: each try searches every channel at full
 // power for 20 s, and out of range that kept the chip 9 deg C hotter (11 Dec 2026: 71 deg C on the desk, against 62
 // connected). Anything that starts a join by hand (the page, Save and join) goes back to a minute.
@@ -159,7 +206,49 @@ void pcWifiBegin() {
   staFails = 0;
   pcWifiJoin();
 }
+#ifdef SFT_SIM
+static void staLookBegin() { pcWifiJoin(); }
+static void staLookEnd() {}
+static void staLookUpdate() {}
+#else
+static bool staLookScan() { return WiFi.scanNetworks(true, true, false, 120, 0, pc.ssid) != WIFI_SCAN_FAILED; }
+static void staLookBegin() {
+  staResting = true; staRetryMs = staLookMs = millis();
+  staLook = 1;
+  if (!staLookScan()) { staLook = 0; pcWifiJoin(); }  // can't look: try as before
+}
+static void staLookEnd() {  // before anything else uses the radio's search
+  if (!staLook) return;
+  if (staLook != 2) { esp_wifi_scan_stop(); delay(50); }
+  WiFi.scanDelete();
+  staLook = 0;
+}
+static void staNotThere() {
+  if (++staFails == 1) logMsg("WiFi '%s' isn't in range: looking again every minute (not while a phone is on SolarFinder).", pc.ssid);
+  else if (staFails == STA_FAST_TRIES) logMsg("WiFi '%s' still isn't in range: looking every 5 minutes now. Save and join on the page tries at once.", pc.ssid);
+}
+static void staLookUpdate() {
+  const uint32_t now = millis();
+  if (staLook == 2) {
+    if (now - staLookMs < 2000) return;
+    if (WiFi.softAPgetStationNum() > 0) { staLook = 0; return; }  // a phone came in between: leave it alone
+    staLook = 3; staLookMs = now;
+    if (!staLookScan()) staLook = 0;
+    return;
+  }
+  const int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING && now - staLookMs < 10000) return;
+  WiFi.scanDelete();
+  if (n > 0) { staLook = 0; pcWifiJoin(); return; }
+  if (staLook == 1) { staLook = 2; staLookMs = now; return; }
+  staLook = 0; staRetryMs = now;
+  staNotThere();
+}
+#endif
+// At power-up: a look first. (Save and join, and WiFi over USB, try at once: pcWifiBegin.)
+void pcWifiStart() { staRefusals = 0; staFails = 0; staWatch(); staLookBegin(); }
 static void pcWifiJoin() {
+  staLookEnd();
   staResting = false; staRetryMs = 0;
   if (!pc.ssid[0]) { staDrop(); apOn(); return; }
   WiFi.mode(apIsOn ? WIFI_AP_STA : WIFI_STA);
@@ -181,6 +270,7 @@ void pcWifiKeep() {
   if (!pc.ssid[0]) return;
   const uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED) { staResting = false; staFails = 0; staRefusals = 0; return; }
+  if (staLook) { staLookUpdate(); return; }
   if (!staResting) {
     if (now - staBeganMs < 20000) return;
     staDrop();
@@ -192,7 +282,8 @@ void pcWifiKeep() {
   if (now - staRetryMs < (staFails >= STA_FAST_TRIES ? STA_RETRY_SLOW_MS : STA_RETRY_FAST_MS)) return;
   staRetryMs = now;
   if (WiFi.softAPgetStationNum() > 0) return;  // someone's on the setup page: leave SolarFinder alone
-  pcWifiJoin();
+  static int looks = 0;
+  if (++looks % STA_FULL_EVERY == 0) pcWifiJoin(); else staLookBegin();
 }
 // Stops trying to join for now (as between tries): a WiFi search can't start while it's joining.
 // WiFi.disconnect() does nothing unless it has joined, and while the radio is joining it refuses a search or a new
@@ -203,10 +294,11 @@ static void staDrop() {
   delay(100);  // the radio lets go a moment later
 }
 void pcWifiPause() {
+  staLookEnd();
   staDrop();
   staResting = true; staRetryMs = millis();
 }
-void pcWifiForget() { pc.ssid[0] = 0; pc.pass[0] = 0; pcSave(); pcWifiBegin(); WiFi.mode(WIFI_AP); logMsg("WiFi to join cleared."); }
+void pcWifiForget() { staLookEnd(); pc.ssid[0] = 0; pc.pass[0] = 0; pcSave(); pcWifiBegin(); WiFi.mode(WIFI_AP); logMsg("WiFi to join cleared."); }
 
 // The finder's own WiFi off once it's on the second network (8 Dec 2026), so the phone goes back to its usual WiFi
 // (internet, the ASIAIR app) and the finder's radio serves one network. Safety nets, so it can always be reached:
@@ -257,7 +349,7 @@ const char* pcStaText() {
   if (!pc.ssid[0]) return "not set";
   if (WiFi.status() == WL_CONNECTED) { snprintf(b, sizeof(b), "joined, %s", WiFi.localIP().toString().c_str()); return b; }
   if (staRefused()) return "refused: check the password";
-  return staResting ? (staFails >= STA_FAST_TRIES ? "can't find it, trying again every 5 minutes" : "can't find it, trying again every minute") : "not joined yet";
+  return staResting && staFails ? (staFails >= STA_FAST_TRIES ? "can't find it, trying again every 5 minutes" : "can't find it, trying again every minute") : "not joined yet";
 }
 
 void pcSetTime(double epochSec) { phoneEpoch = epochSec; phoneAtMs = millis(); }
@@ -551,7 +643,6 @@ static char autoNote[120] = "";
 void loadAutoStart() { prefs.begin("solarfinder", true); autoStart = prefs.getBool("autostart", false); prefs.end(); }
 static void saveAutoStart() { prefs.begin("solarfinder", false); prefs.putBool("autostart", autoStart); prefs.end(); }
 void setAutoStart(bool on) {
-  if (on && !pcMode()) { logMsg("Start by itself works with the ASIAIR, a PC or INDI, not ST-4."); return; }
   if (on && !targetSet()) { logMsg("Start by itself: finish the first-time setup first."); return; }
   if (on == autoStart) return;
   autoStart = on;
@@ -562,12 +653,12 @@ void setAutoStart(bool on) {
 }
 const char* autoStartNote() { return autoStart ? autoNote : ""; }
 // Waiting to start by itself: the page shows FINDING THE SUN with what it waits for, and Stop skips it.
-bool autoWaiting() { return autoStart && pcMode() && targetSet() && !autoDone && !autoSkip && mode == Mode::IDLE && !tc.active; }
+bool autoWaiting() { return autoStart && targetSet() && !autoDone && !autoSkip && mode == Mode::IDLE && !tc.active; }
 
 static int mountWokeAtHome();  // below
 void autoStartUpdate() {
   if (!autoStart) return;
-  if (!pcMode() || !targetSet()) { autoStart = false; saveAutoStart(); logMsg("Start by itself turned off (no saved target, or ST-4)."); return; }
+  if (!targetSet()) { autoStart = false; saveAutoStart(); logMsg("Start by itself turned off (no saved target)."); return; }
   if (mode != Mode::IDLE || tc.active || !camOk || autoSkip) return;
   if (filtersOff) { strlcpy(autoNote, "Last used at night: fit both solar filters, then press Find the Sun.", sizeof(autoNote)); return; }
   const uint32_t now = millis();
@@ -674,14 +765,14 @@ static bool readPointing(double* ra, double* dec) {
 
 // Heat (12 Dec 2026, closed case, room 23 deg C, chip 69 deg C before): WiFi power saving saved about 15 deg C, frames on
 // demand about 5, both 18 (51 deg C).
-// Frames on demand, always (see camRelax in Camera.ino): a fresh frame when the finder measures, one a second while the
-// live view is open, otherwise one every 3 s.
+// Frames on demand, always (see camRelax in Camera.ino): a fresh frame when the finder measures, about three a second while
+// the live view is open, otherwise one every 3 s.
 // WiFi power saving when idle or holding steadily: replies come up to a few tenths of a second later (ASIAIR moves are
 // timed from the send, so they aren't longer). Off while finding, calibrating, first centring or checking the main
 // camera (speed matters there), and with the SolarFinder WiFi on (a hotspot can't sleep).
 void camRelaxUpdate() {
   camRelax = heatCam >= 0 ? heatCam == 1 : true;
-  const bool steady = mode == Mode::IDLE || (mode == Mode::CENTRING && centredCount >= 2 && !(pcMode() && pr.slewing));
+  const bool steady = mode == Mode::IDLE || (mode == Mode::CENTRING && centredCount >= 2 && !pr.slewing);
   static bool psOn = false;
   const bool ps = heatPs >= 0 ? heatPs == 1 : steady && !mcBusy() && !apIsOn && WiFi.status() == WL_CONNECTED;
   if (ps != psOn) { psOn = ps; WiFi.setSleep(ps); }
@@ -690,7 +781,6 @@ void camRelaxUpdate() {
 // Stop puts the mount's tracking rate back to what it was before the finder set Solar (see airTrackSolar).
 static const char* const RATE_NAMES[] = {"Sidereal", "Lunar", "Solar", "King"};
 void pcTrackRestore() {
-  if (!pcMode()) return;
   if (airMode()) { airTrackRestore(); return; }
   if (pcPrevRate < 0) return;
   const int r = pcPrevRate;
@@ -715,7 +805,7 @@ static void followSave(uint32_t t) { followT = t; prefs.begin("solarfinder", fal
 void followLoad() { prefs.begin("solarfinder", true); followT = prefs.getUInt("followt", 0); prefs.end(); }
 void followClear() { if (followT) followSave(0); followSaved = false; }
 void followUpdate() {
-  if (!pcMode() || mode != Mode::CENTRING || centredCount < 2 || findBody != SkyBody::SUN) return;  // the Sun only
+  if (mode != Mode::CENTRING || centredCount < 2 || findBody != SkyBody::SUN) return;  // the Sun only
   const uint32_t now = millis();
   if (followSaved && now - followSavedMs < FOLLOW_EVERY_MS) return;
   const double u = utcNow();
@@ -738,12 +828,12 @@ static int mountWokeAtHome() {  // minutes since it last followed the Sun, or -1
   return (int)max(1.0, (u - followT) / 60 + 0.5);
 }
 
-// ST-4 direction to Alpaca GuideDirections: 0 north, 1 south, 2 east, 3 west.
-static int alpacaDir(St4::Dir d) {
+// Direction to Alpaca GuideDirections: 0 north, 1 south, 2 east, 3 west.
+static int alpacaDir(Dir d) {
   switch (d) {
-    case St4::RA_PLUS: return 3;   // west
-    case St4::RA_MINUS: return 2;  // east
-    case St4::DEC_PLUS: return 0;  // north
+    case Dir::RA_PLUS: return 3;   // west
+    case Dir::RA_MINUS: return 2;  // east
+    case Dir::DEC_PLUS: return 0;  // north
     default: return 1;             // south
   }
 }
@@ -787,7 +877,7 @@ static bool sendPulse(int dir, uint32_t ms) {
 }
 
 // A guide pulse in PC mode. RA and DEC go one after the other (not all drivers take both at once).
-bool pcPulse(St4::Dir d, uint32_t ms) {
+bool pcPulse(Dir d, uint32_t ms) {
   ms = min(ms, PC_MAX_PULSE_MS);
   if ((int32_t)(pr.pulseUntil - millis()) > 0) { pr.pendDir = alpacaDir(d); pr.pendMs = ms; return true; }
   return sendPulse(alpacaDir(d), ms);
@@ -1546,7 +1636,7 @@ void pcStatusJson(String& out) {
 // /set keys for PC mode. Returns true if any was given.
 bool pcHandleSet() {
   bool any = false, wifi = false;
-  if (server.hasArg("drive")) { pc.drive = constrain(server.arg("drive").toInt(), HAS_ST4 ? 0 : 1, 3); any = true; al.open = false; }
+  if (server.hasArg("drive")) { pc.drive = constrain(server.arg("drive").toInt(), 1, 3); any = true; al.open = false; }
   if (server.hasArg("wssid")) { strlcpy(pc.ssid, server.arg("wssid").c_str(), sizeof(pc.ssid)); any = wifi = true; }
   if (server.hasArg("wpass")) { strlcpy(pc.pass, server.arg("wpass").c_str(), sizeof(pc.pass)); any = wifi = true; }
   if (server.hasArg("ahost")) { strlcpy(pc.host, server.arg("ahost").c_str(), sizeof(pc.host)); any = true; al.open = false; }

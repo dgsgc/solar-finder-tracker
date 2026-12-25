@@ -11,7 +11,7 @@
 
 #include "VoiceTracks.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(SFT_SIM)
+#ifndef SFT_SIM
 #define VOICE_HW 1
 constexpr int PIN_VOICE_TX = 44;
 #else

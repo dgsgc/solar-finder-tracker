@@ -1,115 +1,38 @@
 #pragma once
 // Solar finder configuration: pins, camera, optics and the types shared by the sketch.
-// Hardware: ESP32-S3 camera board (or the AI-Thinker ESP32-CAM) + OV2640 with a 16 mm M12 lens behind solar film.
-// ST-4 through a 4-channel 5 V relay module with low-level trigger (relay on when the GPIO is LOW).
-// For an opto board (active HIGH, 330 Ω, 10 k pull-downs),
-// set ST4_ACTIVE_LOW to false.
+// Hardware: ESP32-S3 camera board (N16R8, 8 MB octal PSRAM) + OV2640 with a 16 mm M12 lens behind solar film.
 
 #include <Arduino.h>
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.5"  // the release number (tools/build_release.sh); 0.x until the first sale
-// The Moon and planets: still being tested, so they are off. NIGHT_TEST 1 shows them on
+#define FW_VERSION "0.9.6"  // the release number (tools/build_release.sh); 0.x until the first sale
+// The Moon and planets: not tested yet on the sky, so they are off. NIGHT_TEST 1 shows them on
 // the page. Never use them with the solar film off while the Sun is up.
 #ifndef NIGHT_TEST
 #define NIGHT_TEST 0
 #endif
 #define FW_BUILD FW_VERSION " (" __DATE__ " " __TIME__ ")"
 
-// ================= Boards =================
-// One source, two boards: picked by what the sketch is compiled for.
-//   ESP32-CAM (AI-Thinker): FQBN esp32:esp32:esp32cam  (the bench board, no working PSRAM on ours)
-//   ESP32-S3 camera board:  FQBN esp32:esp32:esp32s3 with PSRAM=opi (or qspi), USB CDC on boot
-// A pin of -1 means "not fitted": that feature is skipped.
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-#define BOARD_S3 1
-#define BOARD_NAME "ESP32-S3"
-#else
-#define BOARD_S3 0
-#define BOARD_NAME "ESP32-CAM"
+// ================= Board =================
+// ESP32-S3 camera board: FQBN esp32:esp32:esp32s3 with PSRAM=opi, USB CDC on boot. The ESP32-CAM build, the case screens, the
+// knob, the buzzer and the ST-4 relays were taken out on 25 Dec 2026 (the last version with them: 0.9.5).
+#if !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(SFT_SIM)
+#error "Choose the ESP32-S3 board (esp32:esp32:esp32s3, PSRAM: OPI)"
 #endif
+#define BOARD_NAME "ESP32-S3"
 
-// true: relay module with low-level trigger (IN pulled up to the module's VCC; GPIO LOW = relay on).
-// false: opto board per HARDWARE.md §1 (GPIO HIGH = opto on).
-constexpr bool ST4_ACTIVE_LOW = true;
-
-#if BOARD_S3
-// ---------------- ESP32-S3 camera board ----------------
-// The main build is phone-only and wireless (ASIAIR, PC or INDI): no relays on the header pins, so ST-4
-// isn't offered and its pins are left alone. Set true for a board with the ST-4 relay add-on.
-constexpr bool HAS_ST4 = false;
 // Checked on the board 7 Dec 2026 (ESP32-S3, 8 MB octal PSRAM, 16 MB flash, two USB-C, LEDs ON / TX / RX /
 // IO2 / RGB on 48): the camera uses the common "ESP32-S3-EYE" / Freenove layout.
 // Rules: clear of the camera, of 35-37 (octal PSRAM), of 19/20 (USB), of 43/44 (the board's USB-UART
 // chip) and of the strapping pins 0, 3, 45 and 46 (nothing may hold one at boot). GPIO2 has the board's
-// blue LED, so it only takes a pin that idles low (the TFT clock).
-constexpr int PIN_RA_PLUS    = 1;   // relay IN1
-constexpr int PIN_RA_MINUS   = 47;  // relay IN2 (was 2: the relays idle high, which lit the IO2 LED)
-constexpr int PIN_DEC_PLUS   = 14;  // relay IN3
-constexpr int PIN_DEC_MINUS  = 21;  // relay IN4
-// Full build only (each to GND, internal pull-ups): the screen-and-knob module.
-constexpr int PIN_KNOB_A     = 38;
-constexpr int PIN_KNOB_B     = 39;
-constexpr int PIN_KNOB_PUSH  = 40;
-constexpr int PIN_CONFIRM    = -1;  // fill in if the module has Confirm / Return buttons
-constexpr int PIN_RETURN     = -1;
-constexpr int PIN_BUTTON     = -1;  // the ESP32-CAM's single case button: the knob's push replaces it
-// 2.4" ST7789 TFT on SPI (any pins on the S3). Its RST goes to the board's EN/RST or 3V3; BL to 3V3
-// or PIN_TFT_BL for brightness.
-// CS is wired to GND on the module (the screen is alone on its wires), which frees a pin.
-constexpr int PIN_TFT_SCK    = 2;   // idles low: the IO2 LED only flickers while the screen redraws
-constexpr int PIN_TFT_MOSI   = 41;
-constexpr int PIN_TFT_CS     = -1;  // wired to GND
-constexpr int PIN_TFT_DC     = 42;
-constexpr int PIN_TFT_RST    = -1;
-constexpr int PIN_TFT_BL     = -1;
-// Fallback 1.3" OLED (I2C) on the TFT's data and DC pins (not GPIO2: its LED loads the line): fit one
-// screen or the other.
-constexpr int PIN_OLED_SDA   = PIN_TFT_MOSI;
-constexpr int PIN_OLED_SCL   = PIN_TFT_DC;
-constexpr int PIN_BUZZER     = 3;   // active buzzer module input (strapping pin, only read for JTAG)
+// blue LED.
 constexpr int PIN_LIGHT      = 48;  // the board's own RGB LED (WS2812), the status light (7 Dec 2026)
 constexpr int LIGHT_LEVEL    = 255; // 0..255: full, to show through the case past the board's green power LED (8 Dec 2026; 24 was too dim)
-constexpr int PIN_STATUS_LED = -1;
-constexpr int PIN_FLASH_LED  = -1;
-constexpr bool HAS_TFT = false;     // true when the TFT is fitted (it can't be detected: it would be drawn blind).
-                                    // Off for the main, phone-only build, so nothing drives the screen pins
 
-constexpr int CAM_PWDN = -1, CAM_RESET = -1, CAM_XCLK = 15, CAM_SIOD = 4, CAM_SIOC = 5;
+constexpr int CAM_XCLK = 15, CAM_SIOD = 4, CAM_SIOC = 5;
 constexpr int CAM_Y9 = 16, CAM_Y8 = 17, CAM_Y7 = 18, CAM_Y6 = 12, CAM_Y5 = 10;
 constexpr int CAM_Y4 = 8, CAM_Y3 = 9, CAM_Y2 = 11, CAM_VSYNC = 6, CAM_HREF = 7, CAM_PCLK = 13;
-#else
-// ---------------- AI-Thinker ESP32-CAM (SD card not used) ----------------
-constexpr bool HAS_ST4 = true;      // the bench board has the relay module
-constexpr int PIN_RA_PLUS    = 13;  // relay IN1
-constexpr int PIN_RA_MINUS   = 14;  // relay IN2
-constexpr int PIN_DEC_PLUS   = 15;  // relay IN3. Strapping (boot log only): harmless either way.
-constexpr int PIN_DEC_MINUS  = 2;   // relay IN4. Strapping: must be low/floating to FLASH, so with the relay
-                                    // module (which pulls IN4 up) unplug IN4 while uploading.
-constexpr int PIN_BUTTON     = 12;  // push button to GND ONLY. Nothing may pull GPIO12 HIGH at reset.
-                                    // Press = start/stop, hold = menu (Panel.ino).
-// Optional 128x64 I2C OLED (SH1106 1.3" or SSD1306 0.96", picked on the web page) on the serial pins.
-// They are the only free header pins left; the USB serial console is off while a screen is found.
-// The camera's own I2C pins (26/27) aren't on the header, and GPIO16 is PSRAM on most boards.
-constexpr int PIN_OLED_SDA   = 3;   // U0R
-constexpr int PIN_OLED_SCL   = 1;   // U0T
-constexpr int PIN_KNOB_A = -1, PIN_KNOB_B = -1, PIN_KNOB_PUSH = -1, PIN_CONFIRM = -1, PIN_RETURN = -1;
-constexpr int PIN_TFT_SCK = -1, PIN_TFT_MOSI = -1, PIN_TFT_CS = -1, PIN_TFT_DC = -1, PIN_TFT_RST = -1, PIN_TFT_BL = -1;
-constexpr int PIN_BUZZER     = -1;  // no free pins
-constexpr int PIN_LIGHT      = -1;
-constexpr int LIGHT_LEVEL    = 255;
-constexpr int PIN_STATUS_LED = 33;  // on-board red LED, active LOW
-constexpr int PIN_FLASH_LED  = 4;   // on-board white flash LED, held off
-constexpr bool HAS_TFT = false;
-
-// AI-Thinker camera pins
-constexpr int CAM_PWDN = 32, CAM_RESET = -1, CAM_XCLK = 0, CAM_SIOD = 26, CAM_SIOC = 27;
-constexpr int CAM_Y9 = 35, CAM_Y8 = 34, CAM_Y7 = 39, CAM_Y6 = 36, CAM_Y5 = 21;
-constexpr int CAM_Y4 = 19, CAM_Y3 = 18, CAM_Y2 = 5, CAM_VSYNC = 25, CAM_HREF = 23, CAM_PCLK = 22;
-#endif
-constexpr uint32_t BUTTON_HOLD_MS      = 1500;
-constexpr uint32_t TARGET_COUNTDOWN_MS = 5000;  // hands-off time after choosing Set target on the case
 
 // ---------------- Frame and optics ----------------
 // Grayscale frames. The size is a setting (the page's Camera section), kept with the board: QVGA
@@ -134,9 +57,7 @@ constexpr float SIDEREAL_ARCSEC_PER_S = 15.04f;
 
 // ---------------- Timing limits ----------------
 constexpr uint32_t MIN_PULSE_MS     = 20;      // shorter corrections are skipped
-constexpr uint32_t CAL_MAX_LEG_MS   = 240000;  // a calibration leg gives up after this much pulsing
-constexpr int      CAL_MAX_SAMPLES  = 100;
-constexpr uint32_t PREVIEW_EVERY_MS = 150;     // idle frame interval for the live view (and the screen)
+constexpr uint32_t PREVIEW_EVERY_MS = 150;     // idle frame interval for the live view
 
 // ---------------- Watching for the sun and taking over (docs/mount-modes.md) ----------------
 constexpr float    STILL_PX        = 1.5f;     // the sun counts as still while it stays this close...
@@ -182,8 +103,8 @@ struct Settings {
   uint32_t guideEveryMs = 2000;    // re-check interval while centred
   uint32_t maxCorrMs    = 10000;   // longest single correction pulse
   uint32_t lostTimeoutMs = 60000;  // stop if the sun stays lost this long
-  float    calTargetPx  = 4.0f;    // each calibration leg moves the sun this far
-  uint32_t calChunkMs   = 3000;    // calibration pulse length
+  float    calTargetPx  = 4.0f;    // no longer used (ST-4); kept so saved settings still load
+  uint32_t calChunkMs   = 3000;    // no longer used (ST-4); kept so saved settings still load
   float    targetX      = -1;      // -1 = frame centre
   float    targetY      = -1;
 };
@@ -193,28 +114,28 @@ struct Calibration {
   uint32_t version = CALIB_VERSION;
   bool  valid = false;
   int   frameW = 0;
-  // Image motion in px per second of a "+" pulse, per axis. RA+ = west, DEC+ = north (ST-4 convention).
+  // Image motion in px per second of a "+" pulse, per axis. RA+ = west, DEC+ = north (as on a guide port).
   float raX = 0, raY = 0, decX = 0, decY = 0;
   // Speed in px/s of "-" pulses (direction assumed opposite to "+").
   float raMinusRate = 0, decMinusRate = 0;
-  uint8_t drive = 0;     // Drive it was made with (an ST-4 calibration isn't used in PC mode, and back)
+  uint8_t drive = 0;     // Drive it was made with
   int8_t  pier = -1;     // PC mode: side of pier when made (0 east, 1 west, -1 unknown)
   // PC mode only: image motion in px per arcsec of pointing moved east and north (from test slews).
   float eX = 0, eY = 0, nX = 0, nY = 0;
 };
 
 // How the finder moves the mount (docs/mount-modes.md).
-//   ST4:    relays on the ST-4 port. The user gets the sun into view (GoTo, handset, pinhole sight).
 //   ALPACA: PC mode. ASCOM Alpaca requests to the PC's mount driver over WiFi: finds the sun itself.
 //   ASIAIR: the same, through the ASIAIR's port 4400 (MountAir.ino).
 //   INDI:   the same, through an INDI server: StellarMate, Astroberry, KStars/Ekos (MountIndi.ino).
-enum class Drive : uint8_t { ST4 = 0, ALPACA = 1, ASIAIR = 2, INDI = 3 };
+// 0 was ST-4 relays: saved settings that still say so become ASIAIR (pcLoad).
+enum class Drive : uint8_t { ALPACA = 1, ASIAIR = 2, INDI = 3 };
 
 // PC mode settings, kept apart from Settings so changing them never resets the target.
 constexpr uint32_t PC_CONFIG_VERSION = 1;
 struct PcConfig {
   uint32_t version = PC_CONFIG_VERSION;
-  uint8_t  drive = 0;        // Drive
+  uint8_t  drive = 2;        // Drive
   char     ssid[33] = "";    // second WiFi network to join (the rig's), empty = none
   char     pass[65] = "";
   char     host[40] = "";    // Alpaca server address, empty = find it by discovery
@@ -222,12 +143,11 @@ struct PcConfig {
   int16_t  dev = -1;         // telescope device number, -1 = the first one the server lists
 };
 
-// What the finder is doing as one word and a colour (status light and TFT; Controls.ino).
-// A calibration leg's fit (SolarFinder.ino, calFitLeg): dead time (s) and speed (px per pulsed s).
-struct LegFit { float t0 = 0, vx = 0, vy = 0, noise = 0; bool ok = false; };
+// What the finder is doing as one word and a colour (the status light; Controls.ino).
 struct Look { const char* word; uint8_t r, g, b; bool flash; bool slow = false; };  // slow: a 1 s blink, not 2.5 Hz
-// A debounced button (Controls.ino).
-struct Debounce { int pin; bool stable = false, last = false; uint32_t at = 0; };
+
+// The four ways a guide move can go. RA+ = west, DEC+ = north.
+enum class Dir : uint8_t { RA_PLUS, RA_MINUS, DEC_PLUS, DEC_MINUS };
 
 enum class Mode : uint8_t { IDLE, WAITING, FINDING, CALIBRATING, CENTRING, ERROR };
 enum class ShSt : uint8_t { OFF, HELLO, VERIFY, CHECK, EXP, SETEXP, START, EXPOSING, SAVING, RESTORE, DONE, FAIL };  // MountAirShoot.ino

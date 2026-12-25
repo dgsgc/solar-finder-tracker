@@ -4,22 +4,24 @@ Runs the finder's own firmware on the Mac against a pretend mount and camera, to
 
 ```bash
 ./run.sh                 # every scenario, about 15 minutes
-./run.sh flip -v         # one scenario, with the finder's log
+./run.sh pc-flip -v      # one scenario, with the finder's log
 ./run.sh pc-basic -v     # PC mode: Find, calibrate by slews, hold
 ./run.sh air-basic -v    # ASIAIR mode
+./run.sh web             # commands from the finder's own page, a script and another website (seconds)
 ```
 
-Needs the Arduino IDE, whose arduino-cli merges the sketch's .ino files the same way as for the board. The firmware is compiled unchanged, apart from Panel.ino (the OLED), which is left out. The pieces of hardware are replaced by stubs in `stubs/`:
+Needs the Arduino IDE, whose arduino-cli merges the sketch's .ino files the same way as for the board. The firmware is compiled unchanged, apart from Scan.ino (the network scans), which is left out. The pieces of hardware are replaced by stubs in `stubs/`:
 - the Arduino clock runs on simulated time, so an hour takes seconds;
-- the ST-4 lines drive the pretend mount;
 - the camera draws the Sun as a soft disc where the mount points it;
 - the web server and settings storage do nothing, or keep things in memory;
 - WiFi requests go to the pretend Alpaca server or ASIAIR in `sim_main.cpp`.
 
+`SIM_SHIFT_MS=100 ./run.sh NAME` starts the clock a little later: the same scenario with other luck. `main-closeup-off` passes about 6 to 8 times in 10 (its limit is about the finder's own "close enough"), so try a few before blaming a change.
+The ST-4 scenarios went with the ST-4 code (25 Dec 2026); results below from before then count them.
+
 ## The pretend mount (`sim_main.cpp`, `World`)
 - **Guide speed:** RA+, RA− and DEC each set separately.
 - **Camera:** turned by any angle, or mirrored (the other side of the pier).
-- **DEC:** wired or not, with or without backlash.
 - **Errors:** drift (polar alignment), periodic error, and seeing (frame-to-frame jitter of the Sun's centre).
 - **PC, ASIAIR and INDI modes (added 6 Dec 2026):** the mount has RA/Dec coordinates and the real Sun moves across a real sky (6 Dec, 11:30 UTC, near London: the Sun at about 16°). The mount starts at home (pointing at the pole) and is out by a set alignment error (by eye with a compass: 2–9°). The finder reaches it through a pretend **Alpaca server** (`simAlpacaHandle`: discovery, slews, pulse guides, side of pier) or a pretend **ASIAIR** on port 4400 (`simAirHandle`: `scope_goto`, `scope_move` at a slew-rate index, events mixed in among the replies), or a pretend **INDI server** on port 7624 (`simIndiHandle`, `simIndiPoll`: XML, with a camera device as well as the mount). Guide pulses and moves turn the axes, so RA moves cos(Dec) less on the sky.
 - **Events:**

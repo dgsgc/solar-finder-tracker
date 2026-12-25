@@ -24,8 +24,8 @@ BASE = f"http://{a.host}"
 fails = []
 
 
-def get(path, timeout=10):
-    with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
+def get(path, timeout=10, post=False):  # commands must be POSTs (WebGuard.h)
+    with urllib.request.urlopen(BASE + path, data=b"" if post else None, timeout=timeout) as r:
         return r.read()
 
 
@@ -72,7 +72,7 @@ print("\nFrame sizes (live view as the phone sees it):")
 print(f"  {'size':<11}{'camera fps':>11}{'snap ms':>9}{'snap KB':>9}{'heap':>9}")
 for i, name in enumerate(sizes):
     w, h = (int(v) for v in name.split("x"))
-    get(f"/set?frame={i}")
+    get(f"/set?frame={i}", post=True)
     s1 = wait_frame_size(w, h) if w else status()
     if not s1:
         check(False, f"{name}: camera didn't come back")
@@ -95,7 +95,7 @@ for i, name in enumerate(sizes):
     check(snaps > 0, f"{name}: live view picture loads")
     check(s2["camOk"] and s2["largest"] > 20000, f"{name}: camera still fine, memory not fragmented")
 
-get(f"/set?frame={start_idx}")
+get(f"/set?frame={start_idx}", post=True)
 print(f"\nFrame size put back to {sizes[start_idx] if start_idx < len(sizes) else start_idx}.")
 
 if a.relays:
@@ -106,7 +106,7 @@ if a.relays:
         print("\nRelay test: listen for each click, or meter COM to NO with the continuity beeper.")
         for d, name in enumerate(["RA+", "RA-", "DEC+", "DEC-"]):
             input(f"  Enter to click {name} for 2 s (should be terminal {[4, 1, 3, 2][d]} on the RJ12 breakout) ")
-            get(f"/cmd?do=pulse&dir={d}&ms=2000")
+            get(f"/cmd?do=pulse&dir={d}&ms=2000", post=True)
             time.sleep(2.3)
             last = status()["log"][-1] if status()["log"] else ""
             print("   ", last)

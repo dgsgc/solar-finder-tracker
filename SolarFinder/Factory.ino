@@ -16,7 +16,7 @@
 
 static void factoryWait(uint32_t ms) {
   const uint32_t t0 = millis();
-  while (millis() - t0 < ms) { cameraPoll(); delay(5); }
+  while (millis() - t0 < ms) { camHurry = true; cameraPoll(); delay(5); }  // idle, the camera otherwise takes one every 3 s
 }
 
 void factoryTest(float limitArcmin, int minSharp) {
@@ -59,13 +59,11 @@ void factoryTest(float limitArcmin, int minSharp) {
   }
 
   // Light: every colour, checked by eye
-  if (PIN_LIGHT >= 0) {
     Serial.println("FACTORY LIGHT watch it: red, green, blue, white, purple");
     const uint8_t C[5][3] = {{255, 0, 0}, {0, 255, 40}, {0, 90, 255}, {255, 255, 255}, {160, 0, 255}};
     for (auto& c : C) { rgbLedWrite(PIN_LIGHT, c[0] * LIGHT_LEVEL / 255, c[1] * LIGHT_LEVEL / 255, c[2] * LIGHT_LEVEL / 255); factoryWait(800); }
     rgbLedWrite(PIN_LIGHT, 0, 0, 0);
     lightRefresh();
-  }
 
   Serial.printf("FACTORY %s\n", ok ? "PASS" : "FAIL");
   Serial.println("FACTORY RESET last: press RESET and check the board restarts");

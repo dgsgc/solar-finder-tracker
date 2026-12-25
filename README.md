@@ -15,9 +15,8 @@ Ekos) or the ASCOM driver on a Windows PC, and runs from its own page in your ph
 | Folder | What |
 |---|---|
 | `SolarFinder/` | The firmware (Arduino, ESP32-S3 camera board with PSRAM). Notes: [SolarFinder/README.md](SolarFinder/README.md) |
-| `lib/st4/` | ST-4 guide-pulse library (used only by builds with ST-4 relays) |
 | `cad/print/` | The printed case: STL files, print notes, the film fitting and a 3D view (CC BY-NC 4.0) |
-| `tools/sim/` | Runs the firmware on a computer against a pretend mount, camera and Sun: 132 scenarios |
+| `tools/sim/` | Runs the firmware on a computer against a pretend mount, camera and Sun: 115 scenarios |
 | `tools/voice/` | The optional voice: phrases, the microSD files and how they're made |
 | `tools/` | Pretend ASIAIR and Alpaca servers, mount and protocol checks, the page preview, the release build |
 | `docs/` | Notes on the mount routes: [mount-modes.md](docs/mount-modes.md), [pc-setup.md](docs/pc-setup.md), [indi-mode.md](docs/indi-mode.md) |
@@ -25,7 +24,7 @@ Ekos) or the ASCOM driver on a Windows PC, and runs from its own page in your ph
 ## Build the firmware yourself
 Arduino IDE 2 (or arduino-cli) with the esp32 boards package, then:
 ```bash
-arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB" --libraries lib SolarFinder
+arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB" SolarFinder
 ```
 `tools/build_release.sh` makes the four images and the manifest the web installer uses. The finder's own
 Wi-Fi is `SolarFinder` / `solarfinder`; to change it, copy `SolarFinder/secrets.example.h` to
@@ -39,9 +38,9 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.5, an early release. New in 0.9.5: a rebuilt phone page, alt-az mounts, Wi-Fi setup over the
-USB lead (`tools/wifi_setup.py`), and fixes from the first full session on the real Sun. Code for the Moon and planets
-is in the source but switched off (`NIGHT_TEST` in `Config.h`).
+Version 0.9.6, an early release. New in 0.9.6: the slow or stuck page over Wi-Fi is fixed, commands sent by other
+websites are ignored, and the code for screens, a knob, a buzzer and ST-4 relays is gone (0.9.5 is the last version
+with it). Code for the Moon and planets is in the source but switched off (`NIGHT_TEST` in `Config.h`).
 
 Works with a ZWO AM3N through an ASIAIR.
 

@@ -10,7 +10,7 @@
 // (status "hw") are hidden. Moon and planets: the switch is only in the design until they work.
 // Work on it on the Mac without the board: solar-finder/tools/page_preview.py.
 
-static const char PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
+static constexpr char PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>SFT · Solar Finder &amp; Tracker</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%23f2802e' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5'/%3E%3Ccircle cx='16' cy='16' r='4.5'/%3E%3Cpath stroke-width='2' d='M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1'/%3E%3C/g%3E%3C/svg%3E">
@@ -126,7 +126,6 @@ section{display:flex;flex-direction:column;flex:1}
 select{color:var(--text)}
 #log{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border-radius:14px;padding:12px 14px;max-height:52vh;overflow:auto}
 #info{font-size:14px;color:var(--muted);margin:12px 4px;overflow-wrap:anywhere}
-#oled{width:100%;max-width:340px;background:#000;border-radius:10px;image-rendering:pixelated;display:block;margin:10px auto}
 #runbar{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 16px;margin-top:18px;font-weight:600}
 #runbar span{flex:1}#runbar button{min-height:46px;padding:0 24px;border:2px solid var(--alert);color:var(--alert);border-radius:10px;font-weight:650}
 .big{font-size:52px;font-weight:750;text-align:center;font-variant-numeric:tabular-nums;margin-top:10px}
@@ -193,7 +192,7 @@ select{color:var(--text)}
 <section id="v-mount" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Mount and WiFi</h1></header><div><div class="rows"><label class="row"><div><b>Moves the mount with</b></div><select data-k="drive" data-pc="drive" id="drivesel"></select></label>
 <div class="row" id="linkrow"><div><b>Mount</b><small><span id="link"></span></small></div><button class="mini" onclick="cmd('pctest')">Test</button></div>
 </div></div>
-<p class="note" id="st4set" style="text-align:left;margin:12px 4px">Plug the finder’s ST-4 lead into the mount’s guide port. Press Start, then GoTo the Sun with the ASIAIR or handset: the finder tells you when to stop the GoTo and takes over.</p><div id="wifigrp"><h2 class="cap">WiFi</h2><div class="rows"><div class="row"><div><b><span id="wname"></span></b><small><span id="sta"></span></small></div><button class="mini" onclick="go('wifi')">Change</button></div>
+<div id="wifigrp"><h2 class="cap">WiFi</h2><div class="rows"><div class="row"><div><b><span id="wname"></span></b><small><span id="sta"></span></small></div><button class="mini" onclick="go('wifi')">Change</button></div>
 <div class="row"><div><b>This page</b><small><span id="paddr"></span></small></div></div>
 </div></div>
 <div id="handgrp"><h2 class="cap">Only if it can’t find your mount</h2><div class="rows"><div class="row"><div><b>Look for my mount</b><small>Searches this WiFi</small></div><button class="mini" onclick="mountScan(this)">Search</button></div>
@@ -210,19 +209,15 @@ select{color:var(--text)}
 <div class="row"><div><b>Check it now</b><small>While the finder is holding the Sun</small></div><button class="mini" id="mcagain" onclick="cmd('mcstart');go('')">Check</button></div>
 <div class="row"><div><b>Set the target here</b><small>Only with the Sun centred in your main camera</small></div><button class="mini" id="tgtbtn" onclick="setTarget()">Set</button></div>
 </div></div>
-<div id="keyrow"><h2 class="cap">ASIAIR key</h2><div class="rows"><div class="row"><div><b><span id="keyst"></span></b><small>Your own key from the ASIAIR app. The finder can then take and save the Previews itself</small></div><button class="mini" onclick="$('keyf').click()">Upload</button></div>
+<div id="keyrow"><h2 class="cap">ASIAIR key</h2><div class="rows"><div class="row"><div><b><span id="keyst"></span></b><small>Lets the finder take the Previews. Choose the ASIAIR app for Android (.apk, from ZWO's website) or your key file (.pem)</small></div><button class="mini" id="keybtn" onclick="$('keyf').click()">Choose file</button></div>
 <div class="row" id="keyrm"><div><b>Remove the key</b><small>You then take the Previews in the ASIAIR app</small></div><button class="mini" onclick="if(confirm('Remove the ASIAIR key? You then take the Previews in the ASIAIR app.'))airKeySend('')">Remove</button></div>
 </div></div>
-<input type="file" id="keyf" accept=".pem,.key,.txt" hidden onchange="airKeyUp(this)"><div id="exprow"><h2 class="cap">Sun exposure</h2><div class="rows"><div class="row"><div><b><span id="expv"></span></b><small>Learned from your last good Preview. Used when the ASIAIR app is set over 1 s</small></div><button class="mini" onclick="cmd('forgetexp')">Forget</button></div>
+<input type="file" id="keyf" hidden onchange="airKeyUp(this)"><div id="exprow"><h2 class="cap">Sun exposure</h2><div class="rows"><div class="row"><div><b><span id="expv"></span></b><small>Learned from your last good Preview. Used when the ASIAIR app is set over 1 s</small></div><button class="mini" onclick="cmd('forgetexp')">Forget</button></div>
 </div></div>
 </section>
-<section id="v-sound" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Sound and screen</h1></header><div id="voicerow"><div class="rows"><label class="row"><div><b>Voice</b><small>Says what the finder is doing</small></div><input class="sw" type="checkbox" data-k=voice ></label>
+<section id="v-sound" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Sound</h1></header><div id="voicerow"><div class="rows"><label class="row"><div><b>Voice</b><small>Says what the finder is doing</small></div><input class="sw" type="checkbox" data-k=voice ></label>
 <label class="row"><div><b>Volume</b></div><input type="range" min="0" max="30" data-k="voicevol" style="width:150px;accent-color:var(--accent)"></label>
 <div class="row"><div><b>Try the voice</b></div><button class="mini" onclick="cmd('say&amp;n=18')">Play</button></div>
-</div></div>
-<div id="scrrow"><h2 class="cap">Screen on the case</h2><div class="rows"><label class="row"><div><b>Type</b><small><span id="scr"></span></small></div><select data-k="disp"><option value="0">1.3 inch (SH1106)</option><option value="1">0.96 inch (SSD1306)</option></select></label>
-<label class="row"><div><b>Upside down</b></div><input class="sw" type="checkbox" data-k=dflip ></label>
-<button class="row" onclick="go('case')"><div><b>Show it here</b><small>What the case screen shows now</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div></div>
 </section>
 <section id="v-advanced" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Advanced</h1></header><div><h2 class="cap">Calibration</h2><div class="rows"><div class="row"><div><b>Calibrate</b><small>After changing the mount or its guide speed</small></div><button class="mini" id="calbtn" onclick="cmd('calibrate');go('')">Start</button></div>
@@ -230,21 +225,15 @@ select{color:var(--text)}
 <button class="row" onclick="go('focus')"><div><b>Focus check</b><small>If the finder’s lens has been knocked</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div></div>
 <div><h2 class="cap">Holding</h2><div class="rows"><label class="row"><div><b>Keep holding once centred</b><small>Off: stop once the Sun is centred</small></div><input class="sw" type="checkbox" data-k=hold ></label>
-<label class="row"><div><b>RA only</b><small>For mounts with no Dec motor: set Dec by hand</small></div><input class="sw" type="checkbox" data-k=raonly ></label>
 <label class="row"><div><b>Close enough (px)</b><small><span id="dzeq"></span></small></div><input type="number" data-k="deadzone" step="0.1" min="0.1"></label>
 <label class="row"><div><b>Correction strength</b><small>0.1 gentle to 1 full</small></div><input type="number" data-k="aggr" step="0.05" min="0.1" max="1"></label>
 <label class="row"><div><b>Wait after a move (ms)</b></div><input type="number" data-k="settle" step="100" min="0"></label>
-<label class="row"><div><b>Dec backlash (ms)</b><small>Measured by calibration. 0: off</small></div><input type="number" data-k="decbl" step="250" min="0" max="30000"></label>
-<label class="row"><div><b>Calibration distance (px)</b><small><span id="cteq"></span></small></div><input type="number" data-k="caltarget" step="0.5" min="2"></label>
 </div></div>
 <div><h2 class="cap">Finder camera</h2><div class="rows"><label class="row"><div><b>Exposure sets itself</b></div><input class="sw" type="checkbox" data-k=autoexp ></label>
 <label class="row"><div><b>Exposure</b><small>1 to 1200, when set by hand</small></div><input type="number" data-k="aec" min="1" max="1200"></label>
 <label class="row"><div><b>Gain</b><small>0 to 30, when set by hand</small></div><input type="number" data-k="gain" min="0" max="30"></label>
 <label class="row"><div><b>Lens (mm)</b></div><input type="number" data-k="focal" step="0.5" min="2"></label>
 <label class="row"><div><b>Picture size</b><small>Bigger holds finer but is slower. Restarts the camera</small></div><select data-k="frame" id="frsel"></select></label>
-</div></div>
-<div id="relay"><h2 class="cap">Relay test</h2><div class="rows"><div class="row"><div><b>RA</b><small>Each closes for 3 seconds, finder stopped</small></div><button class="mini" onclick="pulse(0)">+</button><button class="mini" onclick="pulse(1)">−</button></div>
-<div class="row"><div><b>Dec</b></div><button class="mini" onclick="pulse(2)">+</button><button class="mini" onclick="pulse(3)">−</button></div>
 </div></div>
 <div><h2 class="cap">About</h2><div class="rows"><button class="row" onclick="go('log')"><div><b>Log</b><small>For when you need help</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <div class="row"><div><b>Version</b><small><span id="fw"></span></small></div><button class="mini" onclick="$('fwfile').click()">Update</button></div>
@@ -254,7 +243,6 @@ select{color:var(--text)}
 <section id="v-nudge" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Nudge the mount</h1></header><div class="vslot"></div><div class="pad"><button class="n" onclick="nudge(0)"><b>N</b></button><button class="w" onclick="nudge(2)"><b>E</b></button><button class="e" onclick="nudge(3)"><b>W</b></button><button class="s" onclick="nudge(1)"><b>S</b></button></div><div class="seg" role="group" aria-label="Step"><button aria-pressed="false" onclick="nStep(1,this)">1′</button><button aria-pressed="true" onclick="nStep(5,this)">5′</button><button aria-pressed="false" onclick="nStep(20,this)">20′</button><button aria-pressed="false" onclick="nStep(60,this)">60′</button></div><p class="note" id="nmsg"></p></section>
 <section id="v-focus" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Focus check</h1></header><div class="vslot"></div><div class="big" id="sharp">–</div><p class="note">Turn the lens slowly for the highest number. Best so far: <span id="sharpmax">0</span></p><div class="track"><i id="sharpbar"></i></div><div class="actions"><button class="btn" onclick="smax=0">Start again</button></div></section>
 <section id="v-log" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Log</h1></header><div id="log">–</div><div id="info"></div></section>
-<section id="v-case" hidden><header><button class="icon back" onclick="go('sound')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Case screen</h1></header><canvas id="oled" width="128" height="64"></canvas><p class="note">The buttons work like the button on the case.</p><div class="two" style="margin-top:14px"><button class="btn" onclick="btn(0)">Press</button><button class="btn" onclick="btn(1)">Hold</button></div></section>
 <div id="runbar" hidden><span id="runt"></span><button onclick="cmd('stop')">Stop</button></div>
 </div>
 <script>
@@ -280,11 +268,18 @@ function draw(){const c=$('cv'),x=c.getContext('2d'),W=c.width,H=c.height,s=st;
  const ok=s.sun.found&&s.targetSet&&holding(s);
  brackets(x,(s.target.x+.5-vx)*k,(s.target.y+.5-vy)*k,Math.max(26,Math.max(6,s.expDiam/2)*k*1.45),ok?'#4fb06d':s.targetSet||run(s)?'#f2802e':'#8a94a3');}
 let imgT=0;
-// A picture that never arrives (WiFi dropped mid-way) would stop the live view for good: give up after 6 s
-setInterval(()=>{if(busy&&Date.now()-imgT>6000){ld=null;busy=false;loadImg();}},2000);
-function loadImg(){if(busy)return;busy=true;imgT=Date.now();const n=new Image();ld=n;
- n.onload=()=>{if(ld!==n)return;img=n;busy=false;draw();setTimeout(loadImg,60);};
- n.onerror=()=>{if(ld!==n)return;busy=false;setTimeout(loadImg,1000);};n.src='/snap.jpg?t='+Date.now();}
+// A weak WiFi link carries little, and several phones may have the page open (24 Dec 2026: requests piled up until most of
+// them were lost). So: one status and one picture at a time, a pause as long as the last answer took, and nothing at all while the
+// page is hidden or the picture isn't on the screen. Taps, and Stop above all, never wait for these.
+const pace=(t,least,most)=>{const d=Date.now()-t;return Math.min(Math.max(least-d,d,60),most);};
+const seen=()=>document.hidden?new Promise(r=>document.addEventListener('visibilitychange',()=>{lastOk=Date.now();r();},{once:true})):0;
+// A picture that never arrives (WiFi dropped mid-way) would stop the live view for good: give up after 10 s
+setInterval(()=>{if(busy&&ld&&Date.now()-imgT>10000){const o=ld;ld=null;o.src='';busy=false;loadImg();}},2000);
+let imgN=0;
+function loadImg(){clearTimeout(imgN);if(busy)return;if(document.hidden||!$('cv').offsetParent){imgN=setTimeout(loadImg,300);return;}
+ busy=true;imgT=Date.now();const n=new Image();ld=n;
+ n.onload=()=>{if(ld!==n)return;img=n;busy=false;draw();imgN=setTimeout(loadImg,pace(imgT,330,4000));};
+ n.onerror=()=>{if(ld!==n)return;busy=false;imgN=setTimeout(loadImg,1000);};n.src='/snap.jpg?t='+Date.now();}
 // The main camera's last sub, small, with brackets on its middle
 function drawSub(mc){fetch('/mainsub',{cache:'no-store'}).then(r=>r.ok?r.arrayBuffer():null).then(b=>{if(!b||b.byteLength<5)return;const d=new Uint8Array(b),w=d[0]|d[1]<<8,h=d[2]|d[3]<<8;if(!w||!h)return;
  const t=document.createElement('canvas');t.width=w;t.height=h;const y=t.getContext('2d'),im=y.createImageData(w,h);
@@ -329,11 +324,11 @@ function summary(){const s=st;if(!night(s))return sunSummary();
  if(w)return['Stopped',w.replace(/[.:]? Stopped\.?$/,'.'),'bad'];
  if(stopped)return['Stopped','The mount is still tracking. Put both solar filters back on before you use it on the Sun.',''];
  return['Ready for '+T1,pl?'The finder puts it in your main camera, then stops.':'The finder centres the Moon and holds it.',''];}
-function sunSummary(){const s=st,pcm=s.pc.drive>=1,mc=s.mc||{},r=run(s),nm=mname(s);
+function sunSummary(){const s=st,mc=s.mc||{},r=run(s),nm=mname(s);
  if(!s.camOk)return['No finder camera','Check its ribbon cable is pushed fully in and the latch is closed, then try again.','bad'];
  if(s.exp=='nofilter'&&!night(s))return['Check the solar film','The picture is far too bright. Point the scope away from the Sun, then check the film in the finder’s cap.','bad'];
  if(s.capturing)return['Setting the target','Hands off the scope while it measures.','warn',s.tcPct>=0?s.tcPct:5];
- if((starting||s.busy=='start')&&!r)return[pcm&&!linkOk(s)?'Connecting':'Starting',pcm&&!linkOk(s)?'Talking to your '+nm+'. This can take up to 20 seconds.':'',''  ,8];
+ if((starting||s.busy=='start')&&!r)return[!linkOk(s)?'Connecting':'Starting',!linkOk(s)?'Talking to your '+nm+'. This can take up to 20 seconds.':'',''  ,8];
  if(r){
   if(mcBusy(s)&&s.sun.covered!=2)return mcSay(s);
   if(mc.quiet&&(mc.st=='sub'||mc.st=='hold')&&s.sun.covered!=2)return['Checking your camera',mc.msg||'Centring the Sun in your main camera.','',85];
@@ -343,7 +338,7 @@ function sunSummary(){const s=st,pcm=s.pc.drive>=1,mc=s.mc||{},r=run(s),nm=mname
   if(mc.offer&&s.mode=='centring')return['Centre it in your camera?',mc.msg,'warn'];
   if(mc.st=='fail'&&!s.targetSet)return[s.visual?'Not in the eyepiece':'Not in your camera',mc.msg,'bad'];
   if(holding(s))return['Holding the Sun',s.holdS>=60?'For '+dur(s.holdS)+', never more than '+s.holdMax+'′ out.':mc.st=='done'&&!s.visual?'Centred in your main camera. Start imaging.':s.targetSet?(s.visual?'Centred. Enjoy the view.':'Centred. Start imaging.'):'Centred in the finder.','ok'];
-  if(s.mode=='waiting'&&!pcm)return s.wait.seen?['Found it: stop the GoTo','The finder takes over once the Sun is still.','warn',Math.min(100,s.wait.stillS/3*100)]:['GoTo the Sun now','Use the ASIAIR, app or handset. The finder takes over once the Sun is in view.','warn'];
+
   if(s.mode=='waiting')return s.wait.seen?['Found the Sun','Letting the mount settle.','',45]:['Waiting for the Sun','It isn’t in view yet.','',35];
   if(s.mode=='finding')return s.pc.search>0?['Searching','Sweeping round where the Sun should be: '+s.pc.search+' of 48.','',30+s.pc.search/3]:['Finding the Sun','The mount is moving. Keep cables clear.','',30];
   if(s.mode=='calibrating')return['Learning your mount','Small moves to see how it responds. Hands off for a minute or two.','',55];
@@ -356,29 +351,28 @@ function sunSummary(){const s=st,pcm=s.pc.drive>=1,mc=s.mc||{},r=run(s),nm=mname
  // It stopped by itself: say why, until the next Find
  if(s.stopWhy&&s.targetSet&&s.stopWhy!=clearWhy&&!/ centred: /.test(s.stopWhy))return /^(Centred|Calibration saved)/.test(s.stopWhy)?['Done',s.stopWhy,'ok']:['Stopped',s.stopWhy.replace(/[.:]? Stopped\.?$/,'.')+' The mount may still be tracking, so keep the filters on.','bad'];
  if(!s.targetSet&&mc.st=='fail')return['Camera check stopped',mc.msg,'bad'];
- if(stopped&&s.targetSet)return['Stopped',(pcm?'The mount is still tracking. Send it home, and k':'K')+'eep the filters on until the scope points away from the Sun.',''];
+ if(stopped&&s.targetSet)return['Stopped','The mount is still tracking. Send it home, and keep the filters on until the scope points away from the Sun.',''];
  const see=s.sun.found&&!s.sun.partial?'The finder can see the Sun. ':'';
- if(!pcm)return['Ready',see+'Press Start, then GoTo the Sun.',''];
  return['Ready',see+(s.targetSet?'Press Find and it does the rest.':'Press Find. The first time, it also learns how your mount moves.'),''];}
 function beep(){navigator.vibrate&&navigator.vibrate([200,100,200]);if(!actx||document.hidden)return;
  try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.value=.2;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.4);}catch(e){}}
 document.addEventListener('click',()=>{if(!actx)try{actx=new(window.AudioContext||window.webkitAudioContext)();}catch(e){}},{once:true});
 // Which screen: safety first, then what setup needs next, then the one the person opened
-function screen(){const s=st,pcm=s.pc.drive>=1,mc=s.mc||{};
+function screen(){const s=st,mc=s.mc||{};
  if(s.safety===false&&!safeLocal)return'safety';
  if(s.useSet===false&&!useLocal||askAgain)return'use';
  if(nav&&nav!='home'&&V.includes(nav)&&!(nav=='night'&&(bodySel=='Sun'||run(s))))return nav;
  if(mc.hand)return'frame';
  if(wifiPick)return'pass';if(wifiChange)return'wifi';
- if(!s.targetSet&&!run(s)&&s.camOk&&pcm&&!starting&&!s.capturing&&!s.autoWait){
+ if(!s.targetSet&&!run(s)&&s.camOk&&!starting&&!s.capturing&&!s.autoWait){
   if(!linkOk(s))return s.pc.ssid?'found':'wifi';
   if(!mountOk)return'found';}
  if(setupSeen&&!night(s)&&s.targetSet&&holding(s)&&!mcBusy(s)&&!mc.offer)return'done';
  return'home';}
-const V=['filters','night','auto','frame','settings','mount','camera','sound','advanced','nudge','focus','log','case'];
+const V=['filters','night','auto','frame','settings','mount','camera','sound','advanced','nudge','focus','log'];
 const TICK=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.3l2.8 2.8L16.3 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,NOW=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v4l2.5 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,RING=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 let shown='';
-function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.mc||{},hw=s.hw||{st4:true,screen:s.screen,button:true},lk=linkOk(s),vis=!!s.visual,hold=holding(s);
+function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.mc||{},lk=linkOk(s),vis=!!s.visual,hold=holding(s);
  if(s.safety===false&&safeLocal){if(Date.now()-safeAt>20000)safeLocal=0;  // the finder restarted since: ask again
   else if(Date.now()-safeSent>3000){safeSent=Date.now();cmd('safetyok');}}  // the finder missed it: send again
  if(!s.targetSet)setupSeen=1;if(r)stopped=0;
@@ -386,7 +380,7 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  if(sc!=shown){shown=sc;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!='v-'+sc);app.className=sc=='home'||sc=='frame'?'wide':'';
   const sl=$('v-'+sc).querySelector('.vslot');if(sl)sl.append($('vw'));scrollTo(0,0);if(sc=='pass')$('wpass').focus();}
  const [w,n,c,p]=summary();T('word',w);T('next',n);$('stat').className='status '+(c||'');hide('track',p==null);if(p!=null)$('bar').style.width=p+'%';
- const cue=hold?'hold':s.mode=='waiting'&&s.wait.seen&&!pcm?'seen':'';if(cue&&cue!=prevWord)beep();prevWord=cue;
+ const cue=hold?'hold':'';if(cue&&cue!=prevWord)beep();prevWord=cue;
  hide('runbar',!(r||s.autoWait)||sc=='home');T('runt',w);
  // Setup: which of the five steps, and what's done so far while it finds the Sun
  const inSet=!s.targetSet,stp=!r?3:mcBusy(s)||mc.offer||hold?5:4;hide('hsteps',!inSet);[...$('hsteps').querySelectorAll('i')].forEach((e,i)=>e.className=i<stp?'on':'');
@@ -401,10 +395,10 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  if(s.capturing)mA('Cancel','stop','stop');else if(!s.camOk)mA('Try again','main','retrycam');
  else if(r||s.autoWait||starting)mA('Stop','stop','stop');  // waiting to start by itself: Stop skips it
  else if(s.exp=='nofilter'&&!night(s))mA('Check the film first','main','');else if(s.pc.relocating)mA('Searching…','main','');
- else if(mountBad(s))mA('Try again','main','pctest');else mA(night(s)?'Find '+tgt():pcm?'Find the Sun':'Start','main','start');
+ else if(mountBad(s))mA('Try again','main','pctest');else mA(night(s)?'Find '+tgt():'Find the Sun','main','start');
  const idle=!r&&!starting&&!s.capturing;
  if(r&&s.body)bodySel=s.body=='Sun'||s.body=='Moon'?s.body:(planet=s.body,'Planets');
- const nt=night(s),canN=!!s.nightTest&&pcm&&s.targetSet;if(!canN&&!r)bodySel='Sun';hide('bodyseg',!canN||!idle);hide('planetseg',!canN||!idle||bodySel!='Planets');T('ntgt',tgt());
+ const nt=night(s),canN=!!s.nightTest&&s.targetSet;if(!canN&&!r)bodySel='Sun';hide('bodyseg',!canN||!idle);hide('planetseg',!canN||!idle||bodySel!='Planets');T('ntgt',tgt());
  [...$('bodyseg').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent==bodySel));[...$('planetseg').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent==planet));
  hide('mcask',!(r&&mc.ask&&(!mc.auto||!!mc.err)));hide('mcdo',!(r&&mc.ask&&mc.auto&&!mc.err&&!mc.shoot));T('mcdo1',mc.step||mc.move?'Take a new':'Take a');
  hide('mcoffer',!(mc.offer&&r));hide('mcstop',!(r&&mcBusy(s)));hide('mcgo',!(mc.st=='fail'&&hold));T('mcstop',s.targetSet?'Skip this check':'Cancel this check');
@@ -412,7 +406,7 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  // Live view: zoom in by itself while centring once the Sun is near the target, back out when it stops (a tap still changes it)
  const off=s.sun.found?Math.max(Math.abs(s.sun.x-s.target.x)/(s.w/8),Math.abs(s.sun.y-s.target.y)/(s.h/8)):9,az=s.mode=='centring'&&off<(autoZ?.9:.6);if(az!==autoZ){autoZ=az;zoom=az?4:1;}
  // Start by itself: only once set up, on the wireless routes
- const canAuto=pcm&&s.targetSet;hide('autorow',!canAuto);hide('dauto',!canAuto);hide('autohint',nt||!canAuto||!idle||!!c||s.autoWait);
+ const canAuto=s.targetSet;hide('autorow',!canAuto);hide('dauto',!canAuto);hide('autohint',nt||!canAuto||!idle||!!c||s.autoWait);
  document.querySelectorAll('.autosw').forEach(e=>e.checked=!!s.autoStart);T('autosub',s.autoStart?'On: next time the mount connects':'Finds the Sun as soon as the mount connects');
  document.querySelectorAll('.autowhen').forEach(e=>e.textContent=air?'As soon as the ASIAIR app connects the mount':indi?'As soon as the INDI rig answers':'As soon as ASCOM Remote on the PC answers');
  T('dnp',vis?'The Sun is centred in your eyepiece and the finder is holding it.':'The Sun is centred in your main camera and the finder is holding it.');
@@ -427,7 +421,7 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  hide('fsteps',!inSet);
  // SolarFinder off: with the phone on SolarFinder and the finder on the second network with the mount linked, count
  // down 30 s and turn it off, so the phone goes back to its usual WiFi (Keep it on: until power-up)
- const ap=pcm&&!!s.pc.viaAp&&s.pc.apOn&&!s.pc.apStay&&lk&&!!s.pc.ip&&!apKept;hide('apnote',!ap);
+ const ap=!!s.pc.viaAp&&s.pc.apOn&&!s.pc.apStay&&lk&&!!s.pc.ip&&!apKept;hide('apnote',!ap);
  if(ap){if(!apCd0)apCd0=Date.now();const left=Math.max(0,30-Math.floor((Date.now()-apCd0)/1000));T('apcd',''+left);document.querySelectorAll('.apnet').forEach(e=>e.textContent=s.pc.ssid);T('apip',s.pc.ip);if(!left)apOffBtn();}else apCd0=0;
  // Moving the Sun in the picture (or centring it in the eyepiece by eye)
  const fr=mc.st=='frame',pic=!!mc.pic&&!vis;T('frh',mc.hand?'Centre it in the eyepiece':vis?'Point the scope':'Move the Sun');hide('frback',mc.hand);
@@ -435,11 +429,11 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  ['Up','Left','Right','Down'].forEach((t,i)=>{const b=$('v-frame').querySelectorAll('.pad button')[i];b.disabled=!r||!s.targetSet&&!mc.hand;b.setAttribute('aria-label',pic?t:['North','East','West','South'][i]);const k=pic?'a':'l';if(b.dataset.k!=k){b.dataset.k=k;if(!b.dataset.a)b.dataset.a=b.innerHTML;b.innerHTML=pic?b.dataset.a:'<b>'+'NEWS'[i]+'</b>';}});
  T('frsave',mc.hand?'Done: it’s centred':'Keep it here');$('frsave').disabled=!fr&&!mc.hand;hide('frundo',!fr||mc.hand);
  // Settings
- $('night').checked=theme=='night';T('mountsum',(air?'ASIAIR':indi?'INDI':pcm?'PC':'ST-4')+(mountBad(s)?', not connected':''));T('camsum',mc.after==1?'Centres itself':'');T('camh',vis?'Eyepiece':'Main camera');
+ $('night').checked=theme=='night';T('mountsum',(air?'ASIAIR':indi?'INDI':'PC')+(mountBad(s)?', not connected':''));T('camsum',mc.after==1?'Centres itself':'');T('camh',vis?'Eyepiece':'Main camera');
  $('camnav').querySelector('b').textContent=vis?'Eyepiece check':'Main camera';$('redo').disabled=!s.targetSet||s.capturing;
- hide('sndnav',!(s.voice&&s.voice.hw)&&!hw.screen);hide('voicerow',!(s.voice&&s.voice.hw));hide('scrrow',!hw.screen);T('scr',s.screen?'Screen found':'No screen found');
- const dk=hw.st4||s.pc.drive==0?'1':'0',ds=$('drivesel');if(ds.dataset.built!=dk){ds.dataset.built=dk;ds.innerHTML='<option value="2">ASIAIR</option><option value="1">PC (ASCOM)</option><option value="3">INDI</option>'+(dk=='1'?'<option value="0">ST-4 cable</option>':'');}
- hide('linkrow',!pcm);hide('st4set',pcm);hide('wifigrp',!pcm&&!s.pc.ssid);hide('handgrp',!pcm);hide('byhand',!pcm);
+ hide('sndnav',!(s.voice&&s.voice.hw));
+ const ds=$('drivesel');if(!ds.dataset.built){ds.dataset.built=1;ds.innerHTML='<option value="2">ASIAIR</option><option value="1">PC (ASCOM)</option><option value="3">INDI</option>';}
+ 
  T('link',s.pc.err?s.pc.err:lk?'Connected, '+s.pc.link.replace('connected to ','').replace(/ \(device.*/,''):'Connects when you press Find the Sun');
  T('wname',s.pc.ssid||'No WiFi chosen');T('sta',!s.pc.ssid?'':joined(s)?'Joined':s.pc.sta.startsWith('refused')?'It refused the password. Type it again.':'Not joined yet: out of range, or the name is wrong. It keeps trying.');T('paddr','http://sft.local'+(s.pc.ip?' or http://'+s.pc.ip:''));
  T('hostl',air?'ASIAIR address':indi?'Rig address':'PC address');T('hoste',indi?'For example stellarmate.local':'Blank: found by itself');document.querySelector('[data-k=ahost]').placeholder=indi?'needed':'automatic';
@@ -447,14 +441,13 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
  document.querySelectorAll('[data-pc]').forEach(e=>{if(e!==document.activeElement)e.value=s.pc[e.dataset.pc];});
  hide('mcautorow',!(mc.after>=0));$('mcautosw').checked=mc.after==1;T('mcframed',mc.framed?'Paused: you saved your own framing. Check it now centres it again':'Takes a few Previews, only while the ASIAIR is idle');
  $('mcagain').disabled=nt||!hold||mcBusy(s);$('tgtbtn').disabled=s.body!='Sun'||s.capturing||!s.targetSet||!s.camOk;$('calbtn').disabled=r||s.capturing||!s.camOk;
- hide('keyrow',!air||vis);T('keyst',s.airKey?'Key loaded':'No key yet');hide('keyrm',!s.airKey);hide('exprow',!(air&&s.airKey&&s.sunExpUs));T('expv',s.sunExpUs?(s.sunExpUs>=1e5?(s.sunExpUs/1e6).toFixed(2)+' s':+(s.sunExpUs/1e3).toPrecision(3)+' ms'):'');
+ hide('keyrow',!air||vis);T('keyst',keyBusy?'Reading the file…':s.airKey?'Key loaded':'No key yet');$('keybtn').disabled=!!keyBusy;hide('keyrm',!s.airKey);hide('exprow',!(air&&s.airKey&&s.sunExpUs));T('expv',s.sunExpUs?(s.sunExpUs>=1e5?(s.sunExpUs/1e6).toFixed(2)+' s':+(s.sunExpUs/1e3).toPrecision(3)+' ms'):'');
  if(s.frameSizes&&$('frsel').options.length!==s.frameSizes.length)$('frsel').innerHTML=s.frameSizes.map((n,i)=>'<option value="'+i+'">'+n.replace('x',' × ')+'</option>').join('');
- const ex={raonly:s.raOnly?1:0,frame:s.frameSize,decbl:s.decBl,use:s.visual?1:0,voice:s.voice&&s.voice.on?1:0,voicevol:s.voice?s.voice.vol:22,relay:s.relay||''};
+ const ex={frame:s.frameSize,use:s.visual?1:0,voice:s.voice&&s.voice.on?1:0,voicevol:s.voice?s.voice.vol:22,relay:s.relay||''};
  document.querySelectorAll('[data-k]:not([data-pc])').forEach(e=>{if(e===document.activeElement&&e.type!='checkbox'||e.dataset.busy)return;const k=e.dataset.k,v=k in s.cfg?s.cfg[k]:ex[k];if(e.type=='checkbox')e.checked=!!v;else if(v!==undefined)e.value=v;});
- const am=px=>(px*s.arcsecPerPx/60).toFixed(1)+'′ on the sky';T('dzeq',am(s.cfg.deadzone));T('cteq',am(s.cfg.caltarget));
+ const am=px=>(px*s.arcsecPerPx/60).toFixed(1)+'′ on the sky';T('dzeq',am(s.cfg.deadzone));
  ['aec','gain'].forEach(k=>document.querySelector('[data-k='+k+']').disabled=!!s.cfg.autoexp);
- T('nmsg',!pcm?'Only with a WiFi mount.':r?'Stop the finder first.':'Moves the mount this far each press.');hide('nudgenav',!pcm);$('v-nudge').querySelectorAll('.pad button').forEach(b=>b.disabled=!pcm||r);
- hide('relay',pcm||!hw.st4);
+ T('nmsg',r?'Stop the finder first.':'Moves the mount this far each press.');$('v-nudge').querySelectorAll('.pad button').forEach(b=>b.disabled=r);
  if(s.sharp>smax)smax=s.sharp;T('sharp',''+s.sharp);T('sharpmax',''+smax);$('sharpbar').style.width=(smax?100*s.sharp/smax:0)+'%';
  const lg=$('log'),end=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-4;T('log',s.log.join('\n'));if(end)lg.scrollTop=lg.scrollHeight;T('fw',s.fw);
  hide('temprow',!s.temp);if(s.temp)T('tempv',Math.round(s.temp.c)+' °C (highest '+Math.round(s.temp.max)+' °C)');
@@ -463,8 +456,13 @@ function render(){const s=st,pcm=s.pc.drive>=1,air=s.pc.drive==2,indi=s.pc.drive
   +`Peak ${su.peak}, background ${su.bg}. ${s.sensor}, ${s.cfg.focal} mm lens, ${s.arcsecPerPx.toFixed(0)}″ per px. Exposure ${s.cfg.aec}, gain ${s.cfg.gain}. `
   +(s.cal.valid?`Calibration: RA ${s.cal.raSid.toFixed(2)}×, DEC ${s.cal.decSid.toFixed(2)}× sidereal. `:'Not calibrated. ')+`Free memory ${(s.heap/1024).toFixed(0)} KB (largest block ${(s.largest/1024).toFixed(0)} KB).`);
  draw();}
-async function poll(){try{const r=await fetch('/status',{cache:'no-store'});st=await r.json();lastOk=Date.now();hide('lost',1);document.body.classList.remove('lost');}
- catch(e){if(Date.now()-lastOk>2500){T('lost',apGone?'SolarFinder WiFi is off. Put your phone on '+apGone[0]+', then open http://sft.local (or http://'+apGone[1]+').':'No answer from the finder. Check it’s switched on and your phone is on the same WiFi.');hide('lost',0);document.body.classList.add('lost');if(!st)hide('v-home',0);}return;}
+// Asks again after the answer on its way, which may be from before the tap that called it
+let pollP=null;
+async function poll(){if(pollP)await pollP;return pollP||(pollP=poll1().finally(()=>{pollP=null;}));}
+async function pollLoop(){for(;;){await seen();const t=Date.now();await poll();await wait(pace(t,500,3000));}}
+async function poll1(){const a=new AbortController(),tm=setTimeout(()=>a.abort(),8000);
+ try{const r=await fetch('/status',{cache:'no-store',signal:a.signal});st=await r.json();lastOk=Date.now();hide('lost',1);document.body.classList.remove('lost');}
+ catch(e){if(Date.now()-lastOk>2500){T('lost',apGone?'SolarFinder WiFi is off. Put your phone on '+apGone[0]+', then open http://sft.local (or http://'+apGone[1]+').':'No answer from the finder. Check it’s switched on and your phone is on the same WiFi.');hide('lost',0);document.body.classList.add('lost');if(!st)hide('v-home',0);}return;}finally{clearTimeout(tm);}
  try{render();}catch(e){console.error(e);}}
 // Once confirmed here it stays hidden, even if a status read already on its way still says not confirmed
 let useLocal=0,askAgain=0,safeLocal=0,safeSent=0,safeAt=0,stopped=0;
@@ -495,7 +493,26 @@ async function cmd(c){
  if(!ok)tapMsg("That tap didn't reach the finder. Try again.",8000);else if(link)tapMsg('');
  return poll();}
 function airKeySend(t){return post('/airkey',{method:'POST',headers:{'Content-Type':'text/plain'},body:t}).then(r=>r.text().then(m=>{if(!r.ok)alert(m);})).then(poll).catch(()=>alert('The finder didn\'t answer.'));}
-function airKeyUp(f){const x=f.files&&f.files[0];f.value='';if(!x)return;if(x.size>4000){alert('That file is too big for a key (.pem).');return;}x.text().then(airKeySend);}
+// The key from ZWO's own ASIAIR app for Android (.apk, or an .xapk with the .apk inside), the way Astro Target Planner does it: a zip,
+// of which only the list and lib/<any>/libopenssllib.so (about 7 MB) are read, in the browser. Only the key text is sent to the finder.
+let keyBusy=0;const PEMRE=/-----BEGIN (RSA )?PRIVATE KEY-----[A-Za-z0-9+\/=\s]+-----END (RSA )?PRIVATE KEY-----/;
+const zbytes=async(b,o,n)=>new Uint8Array(await b.slice(o,o+n).arrayBuffer()),zraw=u=>new TextDecoder('latin1').decode(u);
+async function zdata(b,e){const h=await zbytes(b,e.at,30);if(h.length<30||h[0]!=80||h[1]!=75||h[2]!=3||h[3]!=4)return null;
+ const o=e.at+30+(h[26]|h[27]<<8)+(h[28]|h[29]<<8),d=b.slice(o,o+e.size);if(d.size!=e.size)return null;
+ if(!e.method)return d;if(e.method!=8||e.size>64e6||e.full>64e6||!window.DecompressionStream)return null;
+ return new Response(d.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();}
+async function apkKey(b,deep){const n=Math.min(b.size,66000),t=await zbytes(b,b.size-n,n),i=zraw(t).lastIndexOf('PK\x05\x06');if(i<0||i+22>t.length)return'';
+ const v=new DataView(t.buffer),c=await zbytes(b,v.getUint32(i+16,true),v.getUint32(i+12,true)),w=new DataView(c.buffer),L=[];
+ for(let p=0;p+46<=c.length&&w.getUint32(p,true)==0x02014b50;){const k=w.getUint16(p+28,true);
+  L.push({name:zraw(c.subarray(p+46,p+46+k)),method:w.getUint16(p+10,true),size:w.getUint32(p+20,true),full:w.getUint32(p+24,true),at:w.getUint32(p+42,true)});
+  p+=46+k+w.getUint16(p+30,true)+w.getUint16(p+32,true);}
+ for(const e of L.filter(e=>/(^|\/)libopenssllib\.so$/.test(e.name)&&e.size<64e6)){const d=await zdata(b,e),m=d&&PEMRE.exec(zraw(new Uint8Array(await d.arrayBuffer())));if(m)return m[0];}
+ if(!deep)for(const e of L.filter(e=>/\.apk$/i.test(e.name))){const d=await zdata(b,e),k=d&&await apkKey(d,1);if(k)return k;}
+ return'';}
+async function airKeyUp(f){const x=f.files&&f.files[0];f.value='';if(!x||keyBusy)return;keyBusy=1;render();let k='';
+ try{k=x.size<=4000?(PEMRE.exec(await x.text())||[''])[0]:await apkKey(x);}catch(e){}
+ keyBusy=0;render();
+ if(k)return airKeySend(k+'\n');alert("No ASIAIR key in that file. Choose ZWO's ASIAIR app for Android (the .apk from their website, not Google Play), or your key file (.pem).");}
 function autoSet(on){cmd('autostart&on='+on);}
 function autoSw(e){if(e.checked){if(!st.autoStart){e.checked=false;go('auto');}}else if(st.autoStart)autoSet(0);}
 const frStep=(v,b)=>{frS=v;seg(b);},nStep=(v,b)=>{nS=v;seg(b);};
@@ -543,15 +560,8 @@ function setTarget(){if(confirm('Replace the saved target with where the Sun is 
 function upd(){const f=$('fwfile').files[0];if(!f)return;if(!confirm('Stop the finder and install '+f.name+'?')){$('fwfile').value='';return;}const fd=new FormData();fd.append('fw',f,f.name);
  const x=new XMLHttpRequest();x.open('POST','/update');x.upload.onprogress=e=>{if(e.lengthComputable)T('updmsg','Uploading '+Math.round(100*e.loaded/e.total)+'%');};
  x.onload=()=>{T('updmsg',x.responseText);if(x.status==200)setTimeout(()=>location.reload(),12000);};x.onerror=()=>T('updmsg','Upload failed (connection lost).');x.send(fd);}
-function btn(h){fetch('/cmd?do=btn&hold='+h,{method:'POST'}).then(()=>setTimeout(drawOled,150)).catch(()=>{});}
-function drawOled(){if(shown!='case')return;fetch('/screen').then(r=>r.ok?r.arrayBuffer():null).then(b=>{if(!b||b.byteLength<1024)return;const d=new Uint8Array(b);
- const x=$('oled').getContext('2d'),im=x.createImageData(128,64);
- for(let p=0;p<8;p++)for(let i=0;i<128;i++){const v=d[p*128+i];for(let k=0;k<8;k++){const o=((p*8+k)*128+i)*4,on=(v>>k)&1;
-  im.data[o]=on?150:0;im.data[o+1]=on?220:0;im.data[o+2]=on?255:0;im.data[o+3]=255;}}
- x.putImageData(im,0,0);}).catch(()=>{});}
-function pulse(d){cmd('pulse&dir='+d+'&ms=3000');}
 fetch('/cmd?do=time&t='+Date.now(),{method:'POST'}).catch(()=>{});
 document.querySelectorAll('[data-k]').forEach(e=>e.addEventListener('change',()=>{const v=e.type=='checkbox'?(e.checked?1:0):e.value;e.dataset.busy=1;
  post('/set?'+e.dataset.k+'='+encodeURIComponent(v),{method:'POST'}).catch(()=>tapMsg('That didn’t reach the finder. Try again.',8000)).then(()=>{delete e.dataset.busy;poll();});}));
-fromHash();poll();loadImg();setInterval(poll,500);setInterval(drawOled,300);
+fromHash();pollLoop();loadImg();
 </script></body></html>)HTML";

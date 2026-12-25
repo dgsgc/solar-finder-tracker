@@ -1,31 +1,11 @@
-// Solar Finder: centres the sun in a co-aligned finder camera and keeps it there by
-// sending ST-4 guide pulses to any EQ or harmonic mount (RA and DEC), or, in PC mode, ASCOM Alpaca
-// requests to the PC's mount driver (Mount.ino). docs/mount-modes.md has the three ways to use it.
+// Solar Finder: centres the sun in a co-aligned finder camera and keeps it there by moving the mount over WiFi: through an
+// ASIAIR (MountAir.ino), a PC's ASCOM driver (Alpaca, Mount.ino) or an INDI server (MountIndi.ino). docs/mount-modes.md.
 //
-// Board: AI-Thinker ESP32-CAM with PSRAM. Camera: OV2640 + 16 mm M12 lens behind ND5 solar film.
-// ST-4: 4-channel relay module (low-level trigger) or the shared opto interface (HARDWARE.md §1),
-// driven by the shared St4 library. ST4_ACTIVE_LOW in Config.h picks which.
+// Board: ESP32-S3 camera board with PSRAM. Camera: OV2640 + 16 mm M12 lens behind ND5 solar film.
 //
-// How it works (ST-4 mode)
-//  - Press Start, then get the sun into the finder's ~13 x 10 degree field (ASIAIR or handset GoTo Sun,
-//    or the pinhole sight). ST-4 moves only at guide rate, so the finder does not search. It waits
-//    (WAITING), says "Sun found: stop the GoTo" when the disc appears, and takes over once the sun has
-//    been still for 3 s (the GoTo has stopped). A sudden jump while it works sends it back to waiting.
-//  - Then, if there is no saved calibration it first calibrates. It pulses RA+, RA-, DEC+ and DEC-
-//    in turn until the sun has moved a few pixels, and measures direction and speed for each.
-//    That works on any mount, guide rate, camera orientation or side of the pier.
-//  - Then it measures the sun's centroid, works out the RA and DEC pulse lengths that move it onto
-//    the target, pulses, waits to settle, and repeats. Once centred it keeps checking (hold mode).
-//  - "Set target" (first-time setup): centre the sun in the MAIN camera by hand, then set the target,
-//    so the finder holds the sun where the main camera needs it. The finder doesn't have to be
-//    perfectly aligned. From the button it counts down first (hands off), then averages for 2 s.
-//  - Recalibrate after a meridian flip, or after moving or rotating the finder.
 // PC mode (Mount.ino): Start finds the sun itself (slew + search), calibrates with two test slews,
 // centres, holds, and recalibrates by itself after a meridian flip.
 //
-// Case controls (Panel.ino): an optional 128x64 I2C OLED on GPIO 3/1 (the serial pins; the USB serial
-// console is off while a screen is connected) and one button on GPIO12:
-//   press = start / stop, hold 1.5 s = menu (in the menu: press = next, hold = choose).
 // Web UI (setup, settings, firmware updates): join WiFi AP_SSID and open http://sft.local (or http://192.168.4.1)
 
 #include <functional>
@@ -39,8 +19,10 @@
 #include <math.h>
 #include <stdarg.h>
 #include "esp_camera.h"
+#ifndef SFT_SIM
+#include <driver/gpio.h>
+#endif
 #include "img_converters.h"
-#include <St4.h>
 #include "Config.h"
 #include "SunDetect.h"
 #include "SkyBody.h"
@@ -48,8 +30,9 @@
 #include "PointFind.h"
 #include "StarPos.h"
 #include "FilmCheck.h"
+#include "WebGuard.h"
 #include "MainView.h"
-#include "Page.h"
+#include "PageGz.h"  // Page.h and its compressed copy (tools/pack_page.py)
 
 // Access point credentials for the finder's own WiFi network. Override them in secrets.h
 // (gitignored, see secrets.example.h). Never put home network credentials here.
@@ -109,7 +92,6 @@ static void apCaptiveUri() {}
 #define AP_CHANNEL 6
 #endif
 
-St4 st4;
 QuickServer server(80);
 Preferences prefs;
 
@@ -122,7 +104,6 @@ PcConfig pc;  // PC mode settings (Mount.ino)
 
 // Camera / frame
 bool camOk = false;
-bool st4Ok = false;
 char camError[96] = "";
 camera_fb_t* heldFb = nullptr; // one-buffer mode: last analysed frame, kept for /snap.jpg until the next capture
 int frameIdx = 0, frameW = 320, frameH = 240;  // frame size (FRAME_OPTIONS in Config.h; set in Camera.ino)
@@ -131,7 +112,7 @@ SunResult lastSun;
 constexpr float HOT_C = 75;               // chip temperature warning (tempUpdate)
 static bool shootTestOn = false;  // cmd=shoottest running
 // Camera rate (12 Dec 2026, heat): frames on demand (camRelaxUpdate in Mount.ino); a fresh-frame request (camHurry)
-// gets one at once, the live view (camViewMs) one a second.
+// gets one at once, the live view (camViewMs) about three a second (one until 24 Dec 2026).
 volatile bool camRelax = false, camHurry = false;
 volatile uint32_t camViewMs = 0;
 int8_t heatCam = -1, heatPs = -1;  // bench heat tests over USB ("heat cam|ps auto|on|off"): -1 automatic, 0 off, 1 on
@@ -143,7 +124,6 @@ uint32_t lastPreviewMs = 0;
 Mode mode = Mode::IDLE;
 Phase phase = Phase::MEASURE;
 uint32_t waitUntil = 0;
-bool startAfterCal = false;
 int centredCount = 0;
 uint32_t holdSinceMs = 0;    // when this run first reached HOLDING (0: not yet)
 float holdMaxErrPx = 0;      // worst error measured since then
@@ -225,18 +205,6 @@ struct Watch {
   uint32_t lastFrame = 0;
 } wt;
 
-// Calibration run
-struct CalRun {
-  int leg = 0;                // 0 RA+, 1 RA-, 2 DEC+, 3 DEC-
-  float startX = 0, startY = 0;
-  uint32_t cumMs = 0;
-  float lastProj = 0;
-  int n = 0;
-  float noise2 = 0; int noiseN = 0;  // jitter from each leg's fit
-  float t[CAL_MAX_SAMPLES], x[CAL_MAX_SAMPLES], y[CAL_MAX_SAMPLES];  // pulsed s; position from the leg's start
-  float plusUx[2] = {0, 0}, plusUy[2] = {0, 0}, plusRate[2] = {0, 0}, minusRate[2] = {0, 0};
-} cr;
-
 // Set target: optional hands-off countdown, then the sun's position is averaged over a few frames.
 struct TargetCapture {
   bool active = false;
@@ -256,7 +224,6 @@ constexpr int LOG_LINES = 30;
 String logBuf[LOG_LINES];
 uint32_t logSeq = 0;
 uint32_t lastLogMs = 0;
-bool serialOn = true;  // false while the OLED is using the serial pins
 
 void logMsg(const char* fmt, ...) {
   char b[192];
@@ -268,7 +235,7 @@ void logMsg(const char* fmt, ...) {
   const uint32_t s = millis() / 1000;
   snprintf(line, sizeof(line), "%02lu:%02lu:%02lu %s", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60),
            (unsigned long)(s % 60), b);
-  if (serialOn) Serial.println(line);
+  Serial.println(line);
   logBuf[logSeq % LOG_LINES] = line;
   logSeq++;
   lastLogMs = millis();
@@ -445,7 +412,6 @@ void stopFinder(const char* why) {
   if (strncmp(why, "Stopped", 7) && strncmp(why, "Firmware", 8)) strlcpy(lastStopWhy, why, sizeof(lastStopWhy));
   else lastStopWhy[0] = 0;
   if (!strncmp(why, "Stopped", 7)) followClear();  // stopped on purpose: no longer following the Sun
-  st4.stop();
   if (!strncmp(why, "Stopped", 7)) pcTrackRestore();  // the mount's tracking rate back from Solar (it stays Solar on errors, to keep the Sun)
   pcStop();
   const bool nightRun = findBody != SkyBody::SUN && mode != Mode::IDLE;
@@ -454,30 +420,13 @@ void stopFinder(const char* why) {
   nightExposureEnd();
   mode = Mode::IDLE;
   phase = Phase::MEASURE;
-  startAfterCal = false;
   logMsg("%s", why);
   if (nightRun) logMsg("%s", FILM_BACK_ON);
-  // Something went wrong (not a stop from a button, or a normal finish): sound it on the case.
-  if (strstr(why, "fail") || strstr(why, "lost") || strstr(why, "refused") || strstr(why, "unusable")) alertError();
 }
 
 void waitMs(uint32_t ms) { phase = Phase::WAIT; waitUntil = millis() + ms; }
 
-// ---------------- Moving the mount: ST-4 relays, or Alpaca in PC mode ----------------
-// RA only: for trackers and mounts with no DEC drive (or no DEC on the guide port). Calibration does
-// RA+ and RA- only, and centring moves the Sun along the RA direction only; whatever is left across
-// it is DEC, set by hand. ST-4 mode only (PC mode drives both axes). Saved apart from Settings.
-bool raOnly = false;
-bool raOnlyActive() { return raOnly && !pcMode(); }
-void loadRaOnly() { prefs.begin("solarfinder", true); raOnly = prefs.getBool("raonly", false); prefs.end(); }
-void setRaOnly(bool v) {
-  if (v == raOnly) return;
-  raOnly = v;
-  prefs.begin("solarfinder", false); prefs.putBool("raonly", raOnly); prefs.end();
-  logMsg(raOnly ? "RA only: DEC isn't used. Set DEC by hand so the Sun crosses the target."
-                : "RA and DEC both used.%s", !raOnly && cal.valid && cal.decX == 0 && cal.decY == 0
-                                              ? " The saved calibration is RA only: calibrate again." : "");
-}
+// ---------------- Moving the mount ----------------
 // Imaging or visual: how the first-time check is done. Imaging with an ASIAIR reads the main camera's
 // subs; visual asks whether the Sun is in the eyepiece, then the user centres it with the arrows and
 // presses Done. Saved apart from Settings.
@@ -496,49 +445,21 @@ void setVisual(bool v) {
   prefs.begin("solarfinder", false); prefs.putBool("visual", visualUse); prefs.end();
   logMsg(visualUse ? "Using the scope visually: the check asks about the eyepiece." : "Using the scope for imaging.");
 }
-// DEC backlash: after DEC reverses, the gears take this long (at guide rate) to engage before the
-// mount moves. Measured on calibration's DEC- leg (the one reversal it always makes), editable on the
-// page (0 = off), and added to a DEC pulse that goes the other way from the last one. ST-4 mode only.
-// Saved apart from the calibration so a saved calibration from older firmware still loads.
-uint32_t decBacklashMs = 0;
-int8_t decLastDir = 0;  // +1 DEC+, -1 DEC-, 0 unknown
-constexpr uint32_t DEC_BACKLASH_MAX_MS = 30000;
-// Frame-to-frame jitter of the Sun's centre (px, 1 sigma per axis), measured by the last calibration
-// (seeing and camera noise). The wrong-way check waits for pushes well above it.
-float calNoisePx = 0.15f;
-void loadDecBacklash() {
-  prefs.begin("solarfinder", true);
-  decBacklashMs = prefs.getUInt("decbl", 0);
-  calNoisePx = prefs.getFloat("calnoise", 0.15f);
-  prefs.end();
-}
-void setDecBacklash(uint32_t ms) {
-  decBacklashMs = min(ms, DEC_BACKLASH_MAX_MS);
-  prefs.begin("solarfinder", false); prefs.putUInt("decbl", decBacklashMs); prefs.end();
-}
-
-// An RA-only calibration (DEC vector zero) can't be used to drive both axes.
-static bool calHasDec() { return cal.decX != 0 || cal.decY != 0; }
-bool calHalf = false;  // PC and ASIAIR mode: the test slews are measured, the moves not yet
+constexpr float CAL_NOISE_PX = 0.15f;  // frame-to-frame jitter of the Sun's centre (px, 1 sigma per axis)
+bool calHalf = false;  // the test slews are measured, the moves not yet
 bool calUsable() {
-  if (pcMode() && calHalf) return false;
-  if (pcMode() && pcAltaz() && isnan(calQ)) return false;  // alt-az: only a calibration that knows its field angle
-  return cal.valid && cal.frameW == frameW && cal.drive == pc.drive && (raOnlyActive() || pcMode() || calHasDec());
+  if (calHalf) return false;
+  if (pcAltaz() && isnan(calQ)) return false;  // alt-az: only a calibration that knows its field angle
+  return cal.valid && cal.frameW == frameW && cal.drive == pc.drive;
 }
 
+static const char* dirName(Dir d) { static const char* const N[] = {"RA+", "RA-", "DEC+", "DEC-"}; return N[(int)d]; }
 // A guide pulse. False (and logged) if it was refused.
-bool drivePulse(St4::Dir d, uint32_t ms) {
-  if (pcMode()) {
-    if (pcPulse(d, ms)) return true;
-    logMsg("PC mode %s pulse failed: %s", St4::dirName(d), pcError());
-    return false;
-  }
-  const St4::Result r = st4.pulse(d, ms);
-  if (r == St4::OK) return true;
-  logMsg("ST-4 %s pulse refused: %s", St4::dirName(d), St4::resultName(r));
+bool drivePulse(Dir d, uint32_t ms) {
+  if (pcPulse(d, ms)) return true;
+  logMsg("PC mode %s pulse failed: %s", dirName(d), pcError());
   return false;
 }
-bool driveBusy() { return pcMode() ? pcBusy() : st4.isPulsing(); }
 
 void jumpReset() { jc.valid = false; }
 void jumpAnchor(const SunResult& s) { jc.valid = s.found; jc.x = s.x; jc.y = s.y; jc.px = jc.py = 0; }
@@ -549,9 +470,8 @@ float jumpPx(const SunResult& s) {
   return sqrtf(dx * dx + dy * dy);
 }
 
-// Wait for the sun to appear and hold still (ST-4 mode, and after a jump).
+// Wait for the sun to appear and hold still (after a jump).
 void beginWaiting() {
-  st4.stop();
   pcStop();
   wt = Watch();
   wt.since = millis();
@@ -559,7 +479,6 @@ void beginWaiting() {
   mode = Mode::WAITING;
   phase = Phase::MEASURE;
   jumpReset();
-  decLastDir = 0;  // the mount may have been moved: which way DEC last went is unknown
 }
 
 // The sun has been still for STILL_MS: carry on with whatever is needed.
@@ -606,194 +525,7 @@ void beginCentring() {
   logMsg("Centring on target (%.1f, %.1f)", targetX(), targetY());
 }
 
-void beginCalibration(bool thenCentre) {
-  if (pcMode()) { pcBeginCal(thenCentre); return; }
-  if (!lastSun.found) { logMsg("Can't calibrate: no sun in view (%s)", lastSun.reason); return; }
-  cr = CalRun();
-  startAfterCal = thenCentre;
-  mode = Mode::CALIBRATING;
-  phase = Phase::MEASURE;
-  cr.leg = -1;  // first measurement sets the start of leg 0
-  cr.noise2 = 0; cr.noiseN = 0;
-  jumpReset();
-  logMsg("Calibrating%s: each direction moves the sun %.1f px. This takes a few minutes at guide rate.",
-         raOnlyActive() ? " RA only" : "", cfg.calTargetPx);
-}
-
-static St4::Dir legDir(int leg) {
-  static const St4::Dir d[4] = {St4::RA_PLUS, St4::RA_MINUS, St4::DEC_PLUS, St4::DEC_MINUS};
-  return d[leg];
-}
-
-void calPulse() {
-  St4::Result r = st4.pulse(legDir(cr.leg), cfg.calChunkMs);
-  if (r != St4::OK) {
-    stopFinder("Calibration stopped: ST-4 pulse refused");
-    logMsg("  %s: %s", St4::dirName(legDir(cr.leg)), St4::resultName(r));
-    return;
-  }
-  cr.cumMs += cfg.calChunkMs;
-  phase = Phase::WAIT_PULSE;
-}
-
-void calStartLeg(int leg, const SunResult& s) {
-  cr.leg = leg;
-  cr.startX = s.x;
-  cr.startY = s.y;
-  cr.cumMs = 0;
-  cr.n = 0;
-  cr.lastProj = 0;
-  calPulse();
-}
-
-// Fits the leg's samples to "still for t0 seconds, then moving at a steady speed" (x and y each a
-// straight line from the knee at t0), with an offset for the noise in the start position. Fitting x
-// and y rather than the distance moved keeps seeing jitter from making the axis look slow, and the
-// knee is the dead time (backlash) at the start of a leg.
-LegFit calFitLeg() {
-  LegFit best;
-  const int n = cr.n;
-  if (n < 3) return best;
-  const float tEnd = cr.t[n - 1];
-  float bestScore = -1, noKneeScore = -1;
-  LegFit noKnee;
-  constexpr float KNEE_MIN_GAIN = 12;  // in jitter variances: about 3.5 sigma
-  for (float t0 = 0; t0 <= tEnd; t0 += 0.25f) {
-    // Sample 0 is the start itself (t 0, position 0, 0).
-    float sh = 0, shh = 0, sx = 0, sy = 0, shx = 0, shy = 0, sxx = 0, syy = 0;
-    int moving = 0;
-    for (int i = -1; i < n; i++) {
-      const float t = i < 0 ? 0 : cr.t[i], px = i < 0 ? 0 : cr.x[i], py = i < 0 ? 0 : cr.y[i];
-      const float h = t > t0 ? t - t0 : 0;
-      if (h > 0) moving++;
-      sh += h; shh += h * h; sx += px; sy += py; shx += h * px; shy += h * py; sxx += px * px; syy += py * py;
-    }
-    if (moving < 2) break;
-    const float m = n + 1;
-    const float vh = shh - sh * sh / m;
-    if (vh <= 1e-6f) continue;
-    const float cx = shx - sh * sx / m, cy = shy - sh * sy / m;
-    const float score = (cx * cx + cy * cy) / vh;  // the fit's explained variance: higher is better
-    const LegFit f{t0, cx / vh, cy / vh, 0, true};
-    if (t0 == 0) { noKnee = f; noKneeScore = score; }
-    if (score > bestScore) {
-      bestScore = score; best = f;
-      // What the line doesn't explain is the jitter: per axis, over m samples less 3 fitted numbers.
-      const float res = (sxx - sx * sx / m) + (syy - sy * sy / m) - score;
-      best.noise = m > 3 ? sqrtf(max(0.0f, res) / (2 * (m - 3))) : 0;
-    }
-  }
-  // A knee (dead time) only when it fits clearly better than a straight line from the start: in bad
-  // seeing a short leg can look like it paused at first. The bar allows for trying many knees.
-  if (best.ok && best.t0 > 0 && noKnee.ok && bestScore - noKneeScore < KNEE_MIN_GAIN * best.noise * best.noise) {
-    const float noise = best.noise;
-    best = noKnee;
-    best.noise = noise;
-  }
-  return best;
-}
-
-void calFinish() {
-  if (cr.noiseN) {
-    calNoisePx = sqrtf(cr.noise2 / cr.noiseN);
-    prefs.begin("solarfinder", false); prefs.putFloat("calnoise", calNoisePx); prefs.end();
-    logMsg("%s's centre jitters %.2f px from frame to frame (seeing).", bodyUc(), calNoisePx);
-  }
-  cal.version = CALIB_VERSION;
-  calQ = NAN;  // ST-4: an equatorial mount
-  cal.frameW = frameW;
-  cal.raX = cr.plusUx[0] * cr.plusRate[0];
-  cal.raY = cr.plusUy[0] * cr.plusRate[0];
-  cal.decX = cr.plusUx[1] * cr.plusRate[1];
-  cal.decY = cr.plusUy[1] * cr.plusRate[1];
-  cal.raMinusRate = cr.minusRate[0];
-  cal.decMinusRate = cr.minusRate[1];
-  cal.drive = (uint8_t)Drive::ST4;
-  cal.pier = -1;
-  const float k = arcsecPerPx() / SIDEREAL_ARCSEC_PER_S;
-  if (raOnlyActive()) {
-    cal.decX = cal.decY = 0;
-    cal.decMinusRate = 0;
-    logMsg("Calibration (RA only): RA+ %.2fx, RA- %.2fx sidereal.", cr.plusRate[0] * k, cr.minusRate[0] * k);
-    cal.valid = true;
-    saveCalibration();
-    if (startAfterCal) beginCentring();
-    else stopFinder("Calibration saved.");
-    return;
-  }
-
-  const float cosA = cr.plusUx[0] * cr.plusUx[1] + cr.plusUy[0] * cr.plusUy[1];
-  const float angle = acosf(constrain(fabsf(cosA), 0.0f, 1.0f)) * 180.0f / (float)M_PI;
-  logMsg("Calibration: RA+ %.2fx, RA- %.2fx, DEC+ %.2fx, DEC- %.2fx sidereal. Axes %.0f deg apart (expect ~90).",
-       cr.plusRate[0] * k, cr.minusRate[0] * k, cr.plusRate[1] * k, cr.minusRate[1] * k, angle);
-  if (angle < 30) {
-    cal.valid = false;
-    stopFinder("Calibration failed: RA and DEC moved the sun the same way. Check the ST-4 wiring.");
-    return;
-  }
-  if (angle < 60) logMsg("Warning: axes far from perpendicular; centring may be slow. Try recalibrating.");
-  cal.valid = true;
-  saveCalibration();
-  if (startAfterCal) beginCentring();
-  else stopFinder("Calibration saved.");
-}
-
-void calStep(const SunResult& s) {
-  if (!s.found) { stopFinderf("Calibration stopped: %s lost", bodyLc()); logMsg("  (%s)", s.reason); return; }
-  const float jump = jumpPx(s);
-  if (jump > JUMP_PX) {
-    logMsg("%s jumped %.0f px: the mount was moved. Waiting until it's still, then calibrating again.", bodyUc(), jump);
-    beginWaiting();
-    return;
-  }
-  jumpAnchor(s);  // calibration pulses move it well under a pixel per step
-  if (cr.leg < 0) { calStartLeg(0, s); return; }
-
-  const int axis = cr.leg / 2;
-  const bool plus = (cr.leg % 2) == 0;
-  const float dx = s.x - cr.startX, dy = s.y - cr.startY;
-  const float proj = plus ? sqrtf(dx * dx + dy * dy) : -(dx * cr.plusUx[axis] + dy * cr.plusUy[axis]);
-  if (cr.n < CAL_MAX_SAMPLES) { cr.t[cr.n] = cr.cumMs / 1000.0f; cr.x[cr.n] = dx; cr.y[cr.n] = dy; cr.n++; }
-  cr.lastProj = proj;
-  logMsg("Cal %s: %.0f s pulsed, moved %.2f px", St4::dirName(legDir(cr.leg)), cr.cumMs / 1000.0f, proj);
-
-  if (proj >= cfg.calTargetPx) {
-    LegFit f = calFitLeg();
-    if (f.ok) { cr.noise2 += f.noise * f.noise; cr.noiseN++; }
-    if (plus) {
-      // Direction and speed from the fit; the last sample alone if the fit failed.
-      float vx = f.vx, vy = f.vy;
-      if (!f.ok || vx * dx + vy * dy <= 0) { vx = dx / cr.t[cr.n - 1]; vy = dy / cr.t[cr.n - 1]; }
-      const float rate = sqrtf(vx * vx + vy * vy);
-      cr.plusUx[axis] = vx / rate;
-      cr.plusUy[axis] = vy / rate;
-      cr.plusRate[axis] = rate;
-    } else {
-      // Speed along the minus direction (opposite to plus).
-      float rate = -(f.vx * cr.plusUx[axis] + f.vy * cr.plusUy[axis]);
-      if (!f.ok || rate <= 0) { rate = proj / cr.t[cr.n - 1]; f.t0 = 0; }
-      cr.minusRate[axis] = rate;
-      if (axis == 1) {
-        const float dead = f.t0;
-        setDecBacklash(dead < 0.5f ? 0 : (uint32_t)(dead * 1000));
-        if (decBacklashMs) logMsg("DEC backlash: about %.1f s at guide rate. Added to DEC pulses after a reversal.", dead);
-        else logMsg("DEC backlash: none measured.");
-        decLastDir = -1;  // the DEC- leg was the last DEC move
-      }
-    }
-    if (cr.leg == 3 || (cr.leg == 1 && raOnlyActive())) { calFinish(); return; }
-    calStartLeg(cr.leg + 1, s);
-    return;
-  }
-  if (cr.cumMs >= CAL_MAX_LEG_MS) {
-    char b[140];
-    snprintf(b, sizeof(b), "Calibration failed: %s moved the sun only %.2f px in %lu s. Check wiring and guide rate.",
-             St4::dirName(legDir(cr.leg)), proj, (unsigned long)(cr.cumMs / 1000));
-    stopFinder(b);
-    return;
-  }
-  calPulse();
-}
+void beginCalibration(bool thenCentre) { pcBeginCal(thenCentre); }
 
 // Pulse length (ms) and direction for a signed amount of "+ pulse seconds" on one axis.
 static uint32_t axisPulse(float plusSec, float plusRate, float minusRate, bool& minus) {
@@ -819,7 +551,7 @@ static bool airMissRetry() {
 void centreStep(const SunResult& s) {
   const uint32_t now = millis();
   // The ASIAIR flipping or slewing the mount: keep off until it's done. Asked at once if the Sun vanished or jumped.
-  if (pcMode() && airYield(s, (!s.found && !lostSince) || jumpPx(s) > JUMP_PX)) {
+  if (airYield(s, (!s.found && !lostSince) || jumpPx(s) > JUMP_PX)) {
     lostSince = 0;
     centredCount = 0;
     jumpReset();
@@ -857,13 +589,12 @@ void centreStep(const SunResult& s) {
 
   const float jump = jumpPx(s);
   if (jump > JUMP_PX) {
-    // Moved the opposite way to a big correction of ours: the calibration is wrong (an ST-4
-    // calibration used after a meridian flip, say), not someone else moving the mount.
+    // Moved the opposite way to a big correction of ours: the calibration is wrong
+    // (used after a meridian flip, say), not someone else moving the mount.
     const float mx = s.x - jc.x, my = s.y - jc.y, pl = sqrtf(jc.px * jc.px + jc.py * jc.py);
     if (pl > 2 && mx * jc.px + my * jc.py < 0) {
       logMsg("%s moved the wrong way: the calibration doesn't match (meridian flip?). Calibrating again.", bodyTheUc());
-      st4.stop();
-      beginCalibration(true);
+          beginCalibration(true);
       return;
     }
     logMsg("%s jumped %.0f px: the mount was moved. Waiting until it's still.", bodyUc(), jump);
@@ -879,22 +610,21 @@ void centreStep(const SunResult& s) {
     // only once the push is WRONGWAY_SIGMAS times that (and at least WRONGWAY_MIN_PX): in bad seeing
     // it takes more steps, but jitter alone can't look like a wrong way.
     const float e2 = dc.ex * dc.ex + dc.ey * dc.ey;
-    const float noise = WRONGWAY_SIGMAS * calNoisePx;
+    const float noise = WRONGWAY_SIGMAS * CAL_NOISE_PX;
     if (e2 >= WRONGWAY_MIN_PX * WRONGWAY_MIN_PX && e2 >= 2 * dc.k * noise * noise) {
       const float share = (dc.ax * dc.ex + dc.ay * dc.ey) / e2;  // 1 = moved as pushed, -1 = the opposite way
       dc = DriftCheck();
-      if (share < WRONGWAY_RATIO && (!pcMode() || !pcHasPier() || airMode())) {  // PC mode with a side of pier: pcCheckPier()
+      if (share < WRONGWAY_RATIO && (!pcHasPier() || airMode())) {  // with a side of pier: pcCheckPier()
         logMsg("%s moved the wrong way (%.0f%% of the way it was pushed): the calibration doesn't match "
                "(meridian flip?). Calibrating again.", bodyTheUc(), share * 100);
-        st4.stop();
-        beginCalibration(true);
+              beginCalibration(true);
         return;
       }
     }
   }
   jumpAnchor(s);
-  if (pcMode() && (pcCheckPier() || pcCheckTracking())) return;
-  if (pcMode()) pcFieldRotate();  // alt-az: turn the calibration with the field
+  if (pcCheckPier() || pcCheckTracking()) return;
+  pcFieldRotate();  // alt-az: turn the calibration with the field
 
   float ex = targetX() - s.x, ey = targetY() - s.y;
   lastErrPx = sqrtf(ex * ex + ey * ey);
@@ -903,31 +633,15 @@ void centreStep(const SunResult& s) {
   if (slewErrBefore > 0) {
     const float before = slewErrBefore;
     slewErrBefore = -1;
-    if (pcMode() && lastErrPx > before * 1.3f + 2.0f) {
+    if (lastErrPx > before * 1.3f + 2.0f) {
       logMsg("%s moved the wrong way after a centring slew (%.0f px off, was %.0f): the calibration doesn't match "
              "(meridian flip?). Calibrating again.", bodyTheUc(), lastErrPx, before);
       beginCalibration(true);
       return;
     }
   }
-  float centreErr = lastErrPx;
-  if (raOnlyActive()) {
-    // Only the part of the error along RA can be fixed; the rest is DEC, for the user to set by hand.
-    const float raLen = sqrtf(cal.raX * cal.raX + cal.raY * cal.raY);
-    if (raLen < 1e-6f) { stopFinder("Calibration is unusable. Recalibrate."); cal.valid = false; return; }
-    const float ux = cal.raX / raLen, uy = cal.raY / raLen;
-    const float along = ex * ux + ey * uy, across = -ex * uy + ey * ux;
-    static uint32_t decHintMs = 0;
-    if (fabsf(across) > max(3.0f, 2 * cfg.deadzonePx) && now - decHintMs > 30000) {
-      decHintMs = now;
-      logMsg("RA only: the Sun is %.1f px (%.1f arcmin) off target in DEC. Adjust DEC by hand.",
-             fabsf(across), fabsf(across) * arcsecPerPx() / 60);
-    }
-    ex = along * ux; ey = along * uy;
-    centreErr = fabsf(along);
-  }
   if (holdSinceMs) holdMaxErrPx = max(holdMaxErrPx, lastErrPx);
-  if (centreErr <= cfg.deadzonePx) {
+  if (lastErrPx <= cfg.deadzonePx) {
     centredCount++;
     if (centredCount == 2 && !holdSinceMs) { holdSinceMs = max(1UL, (unsigned long)now); holdMaxErrPx = lastErrPx; }
     if (centredCount == 2) logMsg("Centred: error %.2f px (%.0f arcsec).", lastErrPx, lastErrPx * arcsecPerPx());
@@ -936,66 +650,50 @@ void centreStep(const SunResult& s) {
     waitMs(cfg.guideEveryMs);
     return;
   }
-  if (centredCount >= 2) logMsg("Drifted %.2f px, correcting.", centreErr);
+  if (centredCount >= 2) logMsg("Drifted %.2f px, correcting.", lastErrPx);
   centredCount = 0;
   // PC mode: a slew for big errors, or whenever pulses would take long (EQMOD's default guide rate is 0.1x).
   const float rRate = sqrtf(cal.raX * cal.raX + cal.raY * cal.raY), dRate = sqrtf(cal.decX * cal.decX + cal.decY * cal.decY);
-  const float slowRate = raOnlyActive() || dRate <= 0 ? rRate : min(rRate, dRate);  // px/s
+  const float slowRate = dRate <= 0 ? rRate : min(rRate, dRate);  // px/s
   const bool slowPulses = slowRate > 0 && lastErrPx > PC_SLEW_MIN_PX && lastErrPx / slowRate > PC_SLEW_IF_PULSE_S;
-  if (pcMode() && (lastErrPx > SLEW_CORR_PX || slowPulses) && cal.eX != 0) {
+  if ((lastErrPx > SLEW_CORR_PX || slowPulses) && cal.eX != 0) {
     if (pcHasPier() && pcCheckPierNow()) return;  // a flip shows in the side of pier: check before slewing
     if (pcCentreSlew(ex, ey)) { slewErrBefore = lastErrPx; phase = Phase::WAIT_PULSE; return; }
   }
 
   const float raRate = sqrtf(cal.raX * cal.raX + cal.raY * cal.raY);
   const float decRate = sqrtf(cal.decX * cal.decX + cal.decY * cal.decY);
-  float a, b;
-  if (raOnlyActive()) {
-    // Seconds of RA+ that move the Sun the along-RA error.
-    a = cfg.aggression * (ex * cal.raX + ey * cal.raY) / (raRate * raRate);
-    b = 0;
-  } else {
-    // Solve [ra dec] * [a b]^T = error for seconds of "+" pulse on each axis.
-    const float det = cal.raX * cal.decY - cal.decX * cal.raY;
-    if (fabsf(det) < 1e-9f) { stopFinder("Calibration is unusable. Recalibrate."); cal.valid = false; return; }
-    a = cfg.aggression * (ex * cal.decY - cal.decX * ey) / det;
-    b = cfg.aggression * (cal.raX * ey - ex * cal.raY) / det;
-  }
+  // Solve [ra dec] * [a b]^T = error for seconds of "+" pulse on each axis.
+  const float det = cal.raX * cal.decY - cal.decX * cal.raY;
+  if (fabsf(det) < 1e-9f) { stopFinder("Calibration is unusable. Recalibrate."); cal.valid = false; return; }
+  const float a = cfg.aggression * (ex * cal.decY - cal.decX * ey) / det;
+  const float b = cfg.aggression * (cal.raX * ey - ex * cal.raY) / det;
   bool raMinus, decMinus;
   uint32_t raMs = axisPulse(a, raRate, cal.raMinusRate, raMinus);
   uint32_t decMs = axisPulse(b, decRate, cal.decMinusRate, decMinus);
-  if (pcMode()) { raMs = min(raMs, PC_MAX_PULSE_MS); decMs = min(decMs, PC_MAX_PULSE_MS); }
+  raMs = min(raMs, PC_MAX_PULSE_MS);
+  decMs = min(decMs, PC_MAX_PULSE_MS);
 
   bool any = false;
   if (raMs) {
-    if (!drivePulse(raMinus ? St4::RA_MINUS : St4::RA_PLUS, raMs)) { if (airMissRetry()) return; stopFinder("RA pulse refused. Stopped."); return; }
+    if (!drivePulse(raMinus ? Dir::RA_MINUS : Dir::RA_PLUS, raMs)) { if (airMissRetry()) return; stopFinder("RA pulse refused. Stopped."); return; }
     // Expected move, for the jump check: the "+" vector, reversed and at the "-" speed for a "-" pulse.
     const float k = raMinus ? -(raRate > 0 ? cal.raMinusRate / raRate : 1) : 1;
     airMissed = 0;
     jc.px += cal.raX * k * raMs / 1000.0f; jc.py += cal.raY * k * raMs / 1000.0f;
     any = true;
   }
-  uint32_t decExtra = 0;
   if (decMs) {
-    // Reversal: take up the backlash first, so the correction isn't lost in the gears.
-    const int8_t dir = decMinus ? -1 : 1;
-    if (!pcMode() && decLastDir && dir != decLastDir && decBacklashMs) {
-      decExtra = decBacklashMs;
-      if (decMs + decExtra > st4.maxPulseMs()) decExtra = st4.maxPulseMs() - min(decMs, st4.maxPulseMs());  // longer is refused
-    }
-    decLastDir = dir;
-    if (!drivePulse(decMinus ? St4::DEC_MINUS : St4::DEC_PLUS, decMs + decExtra)) { if (airMissRetry()) return; stopFinder("DEC pulse refused. Stopped."); return; }
+    if (!drivePulse(decMinus ? Dir::DEC_MINUS : Dir::DEC_PLUS, decMs)) { if (airMissRetry()) return; stopFinder("DEC pulse refused. Stopped."); return; }
     const float k = decMinus ? -(decRate > 0 ? cal.decMinusRate / decRate : 1) : 1;
     airMissed = 0;
     jc.px += cal.decX * k * decMs / 1000.0f; jc.py += cal.decY * k * decMs / 1000.0f;
     any = true;
   }
-  char extra[40] = "";
-  if (decExtra) snprintf(extra, sizeof(extra), " + %lu backlash", (unsigned long)decExtra);
   char edge[24] = "";
   if (s.partial) snprintf(edge, sizeof(edge), " (%s at frame edge)", bodyLc());
-  logMsg("Error %.2f px (%.1f arcmin): RA%c %lu ms, DEC%c %lu ms%s%s", lastErrPx, lastErrPx * arcsecPerPx() / 60,
-       raMinus ? '-' : '+', (unsigned long)raMs, decMinus ? '-' : '+', (unsigned long)decMs, extra, edge);
+  logMsg("Error %.2f px (%.1f arcmin): RA%c %lu ms, DEC%c %lu ms%s", lastErrPx, lastErrPx * arcsecPerPx() / 60,
+       raMinus ? '-' : '+', (unsigned long)raMs, decMinus ? '-' : '+', (unsigned long)decMs, edge);
   if (any) phase = Phase::WAIT_PULSE;
   else waitMs(cfg.guideEveryMs);
 }
@@ -1008,7 +706,6 @@ void startFinder() {
   nextBody = SkyBody::SUN;
   if (findBody != SkyBody::SUN) {
     // A night body: GoTo mounts only (PC, ASIAIR, INDI), always found afresh (lastSun is the Sun's detector's).
-    if (!pcMode()) { logMsg("Can't find the %s: it needs a GoTo mount (PC, ASIAIR or INDI mode).", skyBodyName(findBody)); findBody = SkyBody::SUN; return; }
     if (findBody != SkyBody::MOON && !planetsReady) { logMsg("Can't find %s yet: planets wait for the night camera test.", skyBodyName(findBody)); findBody = SkyBody::SUN; return; }
     setFiltersOff(true);
     mcNightRun();
@@ -1038,29 +735,23 @@ void startFinder() {
   autoSkip = false;
   lastStopWhy[0] = 0;
   mcNewRun();  // with no target saved yet, the main camera check follows once the Sun is held
-  if (pcMode()) {
-    // PC mode: find the sun if it isn't in view (also for the first-time setup), else carry on.
-    // With no target saved yet the finder holds the Sun in the middle of its picture.
-    if (!lastSun.found) { pcFind(); return; }
-    // The Sun is in view, so nothing has asked the mount yet: after a restart, with the calibration saved, the finder
-    // would start holding with no link and no address (22 Dec 2026: ASIAIR at 0.0.0.0, page frozen by the retries).
-    if (!pcLinked()) { stopFinder("Can't start: the mount isn't connected."); logMsg("  %s", pcError()); return; }
-    if (!calUsable()) { pcBeginCal(true); return; }
-    if (pcSideChanged()) { logMsg("The scope is on the other side of the mount since the last calibration: calibrating again."); pcBeginCal(true); return; }
-    if (airMode()) airTrackSolar();
-    beginCentring();
-    return;
-  }
-  // ST-4: wait for the sun to be in view and still (a GoTo may still be running), then take over.
-  beginWaiting();
-  logMsg(lastSun.found ? "Waiting for the sun to be still…" : "Waiting for the sun: GoTo the sun now.");
+  // Find the sun if it isn't in view (also for the first-time setup), else carry on.
+  // With no target saved yet the finder holds the Sun in the middle of its picture.
+  if (!lastSun.found) { pcFind(); return; }
+  // The Sun is in view, so nothing has asked the mount yet: after a restart, with the calibration saved, the finder
+  // would start holding with no link and no address (22 Dec 2026: ASIAIR at 0.0.0.0, page frozen by the retries).
+  if (!pcLinked()) { stopFinder("Can't start: the mount isn't connected."); logMsg("  %s", pcError()); return; }
+  if (!calUsable()) { pcBeginCal(true); return; }
+  if (pcSideChanged()) { logMsg("The scope is on the other side of the mount since the last calibration: calibrating again."); pcBeginCal(true); return; }
+  if (airMode()) airTrackSolar();
+  beginCentring();
 }
 
 // Calibrate now (web or case menu). thenCentre: carry on centring afterwards.
 void calibrateNow(bool thenCentre) {
-  if (mode == Mode::ERROR) { logMsg("Can't calibrate: %s", camOk ? "ST-4 driver not running" : camError); return; }
+  if (mode == Mode::ERROR) { logMsg("Can't calibrate: %s", camError); return; }
   if (tc.active) return;
-  if (mode != Mode::IDLE) { st4.stop(); pcStop(); }
+  if (mode != Mode::IDLE) pcStop();
   mode = Mode::IDLE;
   beginCalibration(thenCentre && targetSet());
 }
@@ -1079,11 +770,11 @@ static bool calCovered(const SunResult& s) {
 void updateFinder() {
   const uint32_t now = millis();
   if (mode == Mode::CALIBRATING && findBody == SkyBody::SUN && calCovered(lastSun)) return;
-  if (mode == Mode::FINDING || (mode == Mode::CALIBRATING && pcMode())) { pcUpdate(); return; }
+  if (mode == Mode::FINDING || mode == Mode::CALIBRATING) { pcUpdate(); return; }
   if (mode == Mode::WAITING) { waitStep(); return; }
-  if (mode == Mode::CALIBRATING || mode == Mode::CENTRING) {
+  if (mode == Mode::CENTRING) {
     if (phase == Phase::WAIT_PULSE) {
-      if (driveBusy()) {
+      if (pcBusy()) {
         if (now - lastPreviewMs >= PREVIEW_EVERY_MS) captureAndAnalyse(false);  // keep the view live
         return;
       }
@@ -1098,9 +789,7 @@ void updateFinder() {
       phase = Phase::MEASURE;
     }
     SunResult s = captureAndAnalyse(true);
-    if (mode == Mode::CALIBRATING && calCovered(s)) return;
-    if (mode == Mode::CALIBRATING) calStep(s);
-    else centreStep(s);
+    centreStep(s);
     return;
   }
   if (camOk && now - lastPreviewMs >= PREVIEW_EVERY_MS) captureAndAnalyse(false);
@@ -1109,7 +798,7 @@ void updateFinder() {
 // ---------------- Set target (averaged) ----------------
 // countdownMs: hands-off time first, so pressing the button on the rig can't spoil the target.
 void beginTargetCapture(uint32_t countdownMs) {
-  if (mode == Mode::ERROR) { logMsg("Can't set target: %s", camOk ? "ST-4 driver not running" : camError); return; }
+  if (mode == Mode::ERROR) { logMsg("Can't set target: %s", camError); return; }
   if (mode != Mode::IDLE) stopFinder("Stopped to set the target.");
   const char* why;
   if (!canSetTarget(&why)) { logMsg("Can't set target: %s.", why); return; }
@@ -1151,23 +840,6 @@ void updateTargetCapture() {
   cfg.targetY = tc.sy / tc.n;
   saveSettings();
   logMsg("Target set: (%.1f, %.1f), average of %d frames.", cfg.targetX, cfg.targetY, tc.n);
-}
-
-// ---------------- LED ----------------
-
-void updateLed() {
-  if (PIN_STATUS_LED < 0) return;
-  const uint32_t t = millis();
-  bool on;
-  switch (mode) {
-    case Mode::ERROR:       on = (t % 1000) < 100 || ((t % 1000) > 200 && (t % 1000) < 300); break;
-    case Mode::CALIBRATING:
-    case Mode::FINDING:     on = (t % 250) < 125; break;
-    case Mode::WAITING:     on = (t % 1000) < 500; break;
-    case Mode::CENTRING:    on = centredCount >= 2 ? true : (t % 600) < 300; break;
-    default:                on = (t % 2000) < 60; break;
-  }
-  digitalWrite(PIN_STATUS_LED, on ? LOW : HIGH);  // active LOW
 }
 
 // ---------------- Web ----------------
@@ -1215,7 +887,19 @@ const char* modeName() {
   }
 }
 
-void handleRoot() { server.sendPage("text/html; charset=utf-8", PAGE_HTML, sizeof(PAGE_HTML) - 1); }
+// Compressed for every browser: 24 KB instead of 81, which on a poor WiFi link is seconds (24 Dec 2026). Plain for a script that can't.
+// A reload is a few bytes: the phone keeps its copy and asks if it's still this one (the tag is the page's own sum).
+void handleRoot() {
+  char tag[16];
+  snprintf(tag, sizeof(tag), "\"%08lx\"", (unsigned long)PAGE_GZ_OF);
+  if (server.header("If-None-Match").indexOf(tag) >= 0) {
+    server.sendHeader("ETag", tag); server.sendHeader("Cache-Control", "no-cache");
+    server.send(304, "text/html; charset=utf-8", "");
+    return;
+  }
+  if (server.header("Accept-Encoding").indexOf("gzip") >= 0) server.sendPage("text/html; charset=utf-8", (const char*)PAGE_GZ, sizeof(PAGE_GZ), true, tag);
+  else server.sendPage("text/html; charset=utf-8", PAGE_HTML, sizeof(PAGE_HTML) - 1, false, tag);
+}
 
 void handleStatus() {
   const float k = arcsecPerPx() / SIDEREAL_ARCSEC_PER_S;
@@ -1233,15 +917,15 @@ void handleStatus() {
            "\"target\":{\"x\":%.2f,\"y\":%.2f},\"errPx\":%.2f,\"errArcmin\":%.2f,\"arcsecPerPx\":%.1f,\"expDiam\":%.1f,"
            "\"sharp\":%d,\"deadzone\":%.2f,\"cal\":{\"valid\":%s,\"raSid\":%.3f,\"decSid\":%.3f},"
            "\"cfg\":{\"aec\":%d,\"gain\":%d,\"autoexp\":%d,\"hold\":%d,\"deadzone\":%.2f,\"aggr\":%.2f,"
-           "\"settle\":%lu,\"focal\":%.1f,\"caltarget\":%.1f,\"disp\":%d,\"dflip\":%d},\"fw\":\"%s\",\"targetSet\":%s,\"exp\":\"%s\","
-           "\"screen\":%s,\"capturing\":%s,",
+           "\"settle\":%lu,\"focal\":%.1f},\"fw\":\"%s\",\"targetSet\":%s,\"exp\":\"%s\","
+           "\"capturing\":%s,",
            modeName(), camOk ? "true" : "false", frameW, frameH, (unsigned long)frameSeq,
            lastSun.found ? "true" : "false", lastSun.partial ? "true" : "false", coverWaiting() || (lastSun.covered && !lastSun.sure) ? 2 : lastSun.covered ? 1 : 0, lastSun.x, lastSun.y,
            lastSun.diamPx, lastSun.peak, lastSun.bg, targetX(), targetY(), errPx, errPx * arcsecPerPx() / 60,
            arcsecPerPx(), expectedDiamPx(), lastSharpness, cfg.deadzonePx, cal.valid ? "true" : "false", raRate * k, decRate * k,
            cfg.aec, cfg.gain, cfg.autoExp ? 1 : 0, cfg.hold ? 1 : 0, cfg.deadzonePx, cfg.aggression,
-           (unsigned long)cfg.settleMs, cfg.focalMm, cfg.calTargetPx, panelType(), panelFlip() ? 1 : 0, FW_BUILD,
-           targetSet() ? "true" : "false", exposureState(), panelFound() ? "true" : "false", tc.active ? "true" : "false");
+           (unsigned long)cfg.settleMs, cfg.focalMm, FW_BUILD,
+           targetSet() ? "true" : "false", exposureState(), tc.active ? "true" : "false");
   String out;
   out.reserve(4200);
   out = b;
@@ -1259,17 +943,11 @@ void handleStatus() {
   out += ",\"board\":"; jsonStr(out, BOARD_NAME);
   if (isnan(chipC)) out += ",\"temp\":null";
   else { char t[64]; snprintf(t, sizeof(t), ",\"temp\":{\"c\":%.1f,\"max\":%.1f,\"hot\":%.0f}", chipC, chipMax, HOT_C); out += t; }
-  // What's fitted: the page hides ST-4, the case screen and the case button when they aren't.
-  out += ",\"hw\":{\"st4\":"; out += HAS_ST4 ? "true" : "false";
-  out += ",\"screen\":"; out += panelFound() || HAS_TFT ? "true" : "false";
-  out += ",\"button\":"; out += PIN_BUTTON >= 0 || HAS_TFT || (BOARD_S3 && panelFound()) ? "true" : "false";
-  out += "}";
   out += ",\"psram\":"; out += psramFound() ? "true" : "false";
   out += ",\"camCore\":"; out += cameraOnOwnCore() ? "true" : "false";
   extern volatile float camGetMs, camDetMs, camSharpMs;
   out += ",\"camMs\":{\"get\":"; out += String(camGetMs, 1); out += ",\"detect\":"; out += String(camDetMs, 1);
   out += ",\"sharp\":"; out += String(camSharpMs, 1); out += "}";
-  out += ",\"raOnly\":"; out += raOnly ? "true" : "false";
   out += ",\"body\":"; jsonStr(out, skyBodyName(findBody));
   out += ",\"filtersOff\":"; out += filtersOff ? "true" : "false";
   out += ",\"nightMoves\":"; out += nightMoves ? "true" : "false";
@@ -1295,7 +973,6 @@ void handleStatus() {
   else if ((int32_t)(millis() - tc.collectAt) < 0) out += 0;
   else out += (int)min(99UL, (unsigned long)((millis() - tc.collectAt) * 100 / TARGET_AVG_MS));
   out += ",\"mc\":"; mcStatusJson(out);
-  out += ",\"decBl\":"; out += decBacklashMs;
   out += ",\"frameSize\":"; out += frameIdx;
   out += ",\"frameSizes\":[";
   for (int i = 0; i < (psramFound() ? FRAME_OPTION_N : 1); i++) { if (i) out += ','; jsonStr(out, FRAME_OPTIONS[i].name); }
@@ -1321,25 +998,14 @@ void handleStatus() {
   server.send(200, "application/json", out);
 }
 
-// The JPEG goes out as a chunked HTTP response, so no large output buffer is needed (boards without
-// PSRAM run short of RAM). The encoder's many tiny pieces are gathered into packet-sized chunks first:
-// sending each piece on its own made a 6 KB picture take up to a second.
-struct JpgStage { uint8_t buf[1436]; size_t len; };
-static void snapFlush(void* arg) {
-  JpgStage* s = (JpgStage*)arg;
-  if (s->len) server.sendContent((const char*)s->buf, s->len);
-  s->len = 0;
-}
+// The JPEG is gathered whole, then sent in the background (QuickServer.h): sent as it was made, a phone that dropped off
+// the WiFi half way held up the finder for up to 10 s a piece (28 s seen, 24 Dec 2026).
+struct JpgOut { uint8_t* buf; size_t len, cap; bool full; };
 static size_t snapChunk(void* arg, size_t index, const void* data, size_t len) {
-  JpgStage* s = (JpgStage*)arg;
-  const uint8_t* d = (const uint8_t*)data;
-  size_t left = len;
-  while (left) {
-    const size_t n = min(left, sizeof(s->buf) - s->len);
-    memcpy(s->buf + s->len, d, n);
-    s->len += n; d += n; left -= n;
-    if (s->len == sizeof(s->buf)) snapFlush(s);
-  }
+  JpgOut* s = (JpgOut*)arg;
+  if (s->full || s->len + len > s->cap) { s->full = true; return len; }
+  memcpy(s->buf + s->len, data, len);
+  s->len += len;
   return len;
 }
 
@@ -1370,30 +1036,28 @@ void handleSnap() {
       buf = small;
     } else { w = frameW; h = frameH; }
   }
-  static JpgStage stage;
-  stage.len = 0;
-  server.sendHeader("Cache-Control", "no-store");
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(200, "image/jpeg", "");
-  fmt2jpg_cb((uint8_t*)buf, w * h, w, h, PIXFORMAT_GRAYSCALE, 80, snapChunk, &stage);
+  JpgOut out = {nullptr, 0, (size_t)w * h + 2048, false};  // a JPEG of it never comes near the size of the bare pixels
+  out.buf = (uint8_t*)ps_malloc(out.cap);
+  if (!out.buf) { out.cap = 24576; out.buf = (uint8_t*)malloc(out.cap); }  // a board without PSRAM
+  const bool made = out.buf && fmt2jpg_cb((uint8_t*)buf, w * h, w, h, PIXFORMAT_GRAYSCALE, 80, snapChunk, &out);
   releaseFrame();
-  snapFlush(&stage);
-  server.sendContent("");  // end of chunked response
-}
-
-// The case screen's picture for the web page's mirror: 1024 bytes, see panelBuffer().
-void handleScreen() {
-  const uint8_t* b = panelBuffer();
-  if (!b) { server.send(503, "text/plain", "no screen buffer"); return; }
-  server.sendHeader("Cache-Control", "no-store");
-  server.setContentLength(1024);
-  server.send(200, "application/octet-stream", "");
-  server.sendContent((const char*)b, 1024);
+  if (!made || out.full || !out.len) { free(out.buf); server.send(503, "text/plain", "no picture"); return; }
+  server.sendOwned("image/jpeg", out.buf, out.len);
 }
 
 // Told to the page while the finder is in the middle of something with the mount: it tries again by itself.
 static void webBusyReply() { server.sendHeader("Retry-After", "1"); server.send(503, "text/plain", "busy"); }
 template <void (*H)()> static void whenFree() { if (webNested()) webBusyReply(); else H(); }
+
+// Commands from other websites are refused (WebGuard.h). For everything that changes or starts something.
+static const char* webRefused() {
+  return webRefusal(server.method() == HTTP_POST, server.header("Origin").c_str(), server.hostHeader().c_str());
+}
+template <void (*H)()> static void ownOnly() {
+  if (const char* why = webRefused()) server.send(403, "text/plain", why); else H();
+}
+// A scan is started by a command; asking how it's getting on is only reading.
+static void scanRoute() { if (server.hasArg("start")) ownOnly<whenFree<handleScan>>(); else whenFree<handleScan>(); }
 
 // The commands noted by handleCmd(), done from the loop so the page is answered meanwhile.
 void webTodoRun() {
@@ -1454,24 +1118,8 @@ void handleCmd() {
     return;
   } else if (c == "nudge") {
     // PC mode: /cmd?do=nudge&dir=0..3 (N, S, E, W)&arcmin=...
-    if (!pcMode()) logMsg("Nudge is for PC mode; use the mount's own controls.");
-    else if (mode != Mode::IDLE || tc.active) logMsg("Nudge: stop the finder first.");
+    if (mode != Mode::IDLE || tc.active) logMsg("Nudge: stop the finder first.");
     else pcNudge(constrain(server.arg("dir").toInt(), 0, 3), constrain(server.arg("arcmin").toFloat(), 0.5f, 600.0f));
-  } else if (c == "demo") {
-    panelDemo(server.arg("v") == "filter" ? 1 : server.arg("v") == "error" ? 2 : 0);  // screen layout check
-  } else if (c == "btn") {
-    panelPress(server.arg("hold") == "1");  // the case button, from the page
-  } else if (c == "pulse") {
-    // Relay / opto bench test: /cmd?do=pulse&dir=0..3 (RA+, RA-, DEC+, DEC-)&ms=...
-    const int d = server.arg("dir").toInt();
-    const long ms = constrain(server.arg("ms").toInt(), 0, 10000);
-    if (pcMode()) logMsg("Relay test is for ST-4 mode (PC mode is selected).");
-    else if (mode != Mode::IDLE || tc.active) logMsg("Relay test: stop the finder first.");
-    else if (d < 0 || d > 3 || ms <= 0) { server.send(400, "text/plain", "bad dir or ms"); return; }
-    else {
-      const St4::Result r = st4.pulse(legDir(d), (uint32_t)ms);
-      logMsg("Relay test: %s for %ld ms: %s", St4::dirName(legDir(d)), ms, St4::resultName(r));
-    }
   } else if (c == "apoff") {
     if (!apOffSoon()) { server.send(409, "text/plain", "not on the second network"); return; }
   } else if (c == "apkeep") {
@@ -1517,7 +1165,7 @@ void handleCmd() {
     if (!camOk) {
       stopCamera();
       camOk = initCamera();
-      if (camOk && st4Ok && mode == Mode::ERROR) mode = Mode::IDLE;
+      if (camOk && mode == Mode::ERROR) mode = Mode::IDLE;
     }
   } else {
     server.send(400, "text/plain", "unknown command");
@@ -1542,17 +1190,12 @@ void handleSet() {
   if (server.hasArg("aggr"))      cfg.aggression = constrain(server.arg("aggr").toFloat(), 0.1f, 1.0f);
   if (server.hasArg("settle"))    cfg.settleMs = constrain(server.arg("settle").toInt(), 0, 10000);
   if (server.hasArg("focal"))     cfg.focalMm = constrain(server.arg("focal").toFloat(), 2.0f, 200.0f);
-  if (server.hasArg("caltarget")) cfg.calTargetPx = constrain(server.arg("caltarget").toFloat(), 2.0f, 30.0f);
-  if (server.hasArg("disp"))      panelConfigure(server.arg("disp").toInt(), panelFlip());
-  if (server.hasArg("dflip"))     panelConfigure(panelType(), server.arg("dflip").toInt() != 0);
-  if (server.hasArg("raonly"))    setRaOnly(server.arg("raonly").toInt() != 0);
   if (server.hasArg("nightmoves")) setNightMoves(server.arg("nightmoves").toInt() != 0);
   if (server.hasArg("filmcheck")) setFilmCheck(server.arg("filmcheck").toInt() != 0);
   if (server.hasArg("use"))       setVisual(server.arg("use").toInt() != 0);
   if (server.hasArg("voice"))     setVoice(server.arg("voice").toInt() != 0);
   if (server.hasArg("relay"))     setRelay(server.arg("relay").c_str());
   if (server.hasArg("voicevol"))  setVoiceVol(server.arg("voicevol").toInt());
-  if (server.hasArg("decbl"))     setDecBacklash((uint32_t)max(0L, server.arg("decbl").toInt()));
   if (server.hasArg("frame") && server.arg("frame").toInt() != frameIdx) {
     if (mode != Mode::IDLE || tc.active) logMsg("Frame size: stop the finder first.");
     else changeFrameOption(server.arg("frame").toInt());
@@ -1566,18 +1209,18 @@ void handleSet() {
 // ---------------- Firmware update over WiFi ----------------
 // POST /update with the sketch .bin (multipart form, field "fw"), from the page or e.g.
 //   curl -F fw=@SolarFinder.ino.bin http://192.168.4.1/update
-// Needs a partition scheme with two app slots (min_spiffs). The finder stops and ST-4 is inhibited
+// Needs a partition scheme with two app slots (min_spiffs). The finder stops
 // for the whole upload; the new firmware is only switched to once it has been written and verified.
 static bool updating = false;
 
 void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
-  static bool refused = false;  // sent while the finder is talking to the mount: not now (handleUpdateDone says so)
-  if (up.status == UPLOAD_FILE_START) refused = webNested();
+  // Sent while the finder is talking to the mount: not now (handleUpdateDone says so). Or from another website: never.
+  static bool refused = false;
+  if (up.status == UPLOAD_FILE_START) refused = webNested() || webRefused();
   if (refused) return;
   if (up.status == UPLOAD_FILE_START) {
     stopFinder("Firmware update: receiving...");
-    st4.setInhibit(true);
     updating = true;
     if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) logMsg("Update can't start: %s", Update.errorString());
   } else if (up.status == UPLOAD_FILE_WRITE) {
@@ -1599,7 +1242,6 @@ void handleUpdateDone() {
   const bool ok = updating && Update.isFinished() && !Update.hasError();
   updating = false;
   if (!ok) {
-    st4.setInhibit(false);
     server.send(500, "text/plain", String("Update failed: ") + Update.errorString() + ". The old firmware is still running.");
     return;
   }
@@ -1634,7 +1276,6 @@ static void printBase64(const uint8_t* d, size_t n) {
 
 void handleSerial() {
   static String buf;
-  if (!serialOn) return;
   while (Serial.available()) {
     const char c = Serial.read();
     if (improvFeed((uint8_t)c)) { if (improvHeader()) buf = ""; continue; }  // WiFi setup over USB (Improv.ino)
@@ -1654,6 +1295,7 @@ void handleSerial() {
 #if NIGHT_TEST
     if (line.startsWith("night")) { Serial.printf("NIGHT %s\n", nightCmd(line.substring(5)).c_str()); continue; }
 #endif
+    if (line == "net" || line.startsWith("net ")) { netCmd(line.length() > 4 ? line.substring(4) : String("")); continue; }
     if (line.startsWith("say ")) { voiceSayNow(line.substring(4).toInt()); Serial.println("ok"); continue; }
     if (line.startsWith("vol ")) { setVoiceVol(line.substring(4).toInt()); Serial.println("ok"); continue; }
     if (line.startsWith("subtest ")) {
@@ -1694,25 +1336,10 @@ void handleSerial() {
       else if (k == "aggr")      cfg.aggression = constrain(v.toFloat(), 0.1f, 1.0f);
       else if (k == "settle")    cfg.settleMs = constrain(v.toInt(), 0, 10000);
       else if (k == "focal")     cfg.focalMm = constrain(v.toFloat(), 2.0f, 200.0f);
-      else if (k == "caltarget") cfg.calTargetPx = constrain(v.toFloat(), 2.0f, 30.0f);
       else { Serial.println("unknown key"); continue; }
       if (camOk && (k == "aec" || k == "gain")) applyExposure();
       saveSettings();
       Serial.println("ok");
-    } else if (line.startsWith("pulse ")) {
-      // Bench test of the relay/opto board: pulse <ra+|ra-|dec+|dec-> <ms>
-      const int sp = line.indexOf(' ', 6);
-      const String d = sp > 0 ? line.substring(6, sp) : "";
-      const long ms = sp > 0 ? line.substring(sp + 1).toInt() : 0;
-      St4::Dir dir;
-      if      (d == "ra+")  dir = St4::RA_PLUS;
-      else if (d == "ra-")  dir = St4::RA_MINUS;
-      else if (d == "dec+") dir = St4::DEC_PLUS;
-      else if (d == "dec-") dir = St4::DEC_MINUS;
-      else { Serial.println("usage: pulse <ra+|ra-|dec+|dec-> <ms>"); continue; }
-      if (mode != Mode::IDLE) { Serial.println("finder busy: stop it first"); continue; }
-      const St4::Result r = st4.pulse(dir, ms > 0 ? (uint32_t)ms : 0);
-      Serial.printf("PULSE %s %ld ms: %s\n", St4::dirName(dir), ms, St4::resultName(r));
     } else if (line == "wifi forget") {
       pcWifiForget();
     } else if (line == "factory" || line.startsWith("factory ")) {
@@ -1725,35 +1352,21 @@ void handleSerial() {
       stopFinder("Stopped (serial).");
       Serial.println("ok");
     } else {
-      Serial.println("commands: status | snap | subtest <ASIAIR IP> [nocam] | set <key> <value> | pulse <dir> <ms> | factory [limit] [minsharp] | wifi forget | stop");
+      Serial.println("commands: status | snap | subtest <ASIAIR IP> [nocam] | set <key> <value> | factory [limit] [minsharp] | wifi forget | stop");
     }
   }
 }
 
 // ---------------- Setup / loop ----------------
 void setup() {
-  // ST-4 outputs off before anything else.
-  St4::Pins pins;
-  pins.raPlus = PIN_RA_PLUS;
-  pins.raMinus = PIN_RA_MINUS;
-  pins.decPlus = PIN_DEC_PLUS;
-  pins.decMinus = PIN_DEC_MINUS;
-  pins.activeLow = ST4_ACTIVE_LOW;
-  st4Ok = HAS_ST4 ? st4.begin(pins) : true;  // no relays: the pins stay untouched, and ST-4 isn't offered
-
-  if (PIN_FLASH_LED >= 0) { pinMode(PIN_FLASH_LED, OUTPUT); digitalWrite(PIN_FLASH_LED, LOW); }
-  if (PIN_STATUS_LED >= 0) { pinMode(PIN_STATUS_LED, OUTPUT); digitalWrite(PIN_STATUS_LED, HIGH); }
-  if (PIN_BUTTON >= 0) pinMode(PIN_BUTTON, INPUT_PULLUP);  // only after boot; GPIO12 must be low/floating at reset
-  controlsBegin();  // knob, buzzer, status light (full build; pins of -1 are skipped)
+  controlsBegin();  // the status light
 
   Serial.begin(115200);
   delay(200);
   logMsg("Solar Finder starting (build %s)", FW_BUILD);
-  if (!st4Ok) logMsg("ERROR: ST-4 driver failed to start. Guiding disabled.");
 
   loadPrefs();
   loadFrameOption();
-  loadRaOnly();
   loadNightMoves();
   loadFiltersOff();
   loadFilmCheck();
@@ -1764,10 +1377,7 @@ void setup() {
   loadMcAuto();
   loadAutoStart();
   followLoad();
-  loadDecBacklash();
   pcLoad();
-  panelBegin();  // looks for the OLED (ESP32-CAM: on the serial pins; serial stays on if there isn't one)
-  tftBegin();    // S3 full build: the TFT, unless an OLED was found on the same pins
 
   // Camera first: without PSRAM its 77 KB frame buffer must come from internal RAM, which
   // is only free in one piece before WiFi starts. The web UI still comes up to show any error.
@@ -1778,6 +1388,7 @@ void setup() {
          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
 
   WiFi.mode(pc.ssid[0] ? WIFI_AP_STA : WIFI_AP);
+  netWatch();
   WiFi.softAP(AP_SSID, AP_PASSWORD, AP_CHANNEL);
   WiFi.setSleep(false);  // no WiFi power saving: it adds delay to every reply
   logMsg("WiFi AP '%s' up. Open http://%s.local or http://%s", AP_SSID, HOST_NAME, WiFi.softAPIP().toString().c_str());
@@ -1785,24 +1396,23 @@ void setup() {
   if (CAPTIVE_PORTAL && !targetSet()) apCaptiveUri();
   if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80);
   else logMsg("mDNS didn't start: use the address instead.");
-  if (pc.ssid[0]) pcWifiBegin();
-  if (pcMode()) logMsg(airMode() ? "ASIAIR mode: Find moves the mount through the ASIAIR."
+  if (pc.ssid[0]) pcWifiStart();
+  logMsg(airMode() ? "ASIAIR mode: Find moves the mount through the ASIAIR."
                       : indiMode() ? "INDI mode: Find moves the mount through the rig's INDI server."
                                    : "PC mode (ASCOM Alpaca): Find moves the mount through the PC.");
   server.on("/", HTTP_GET, handleRoot);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/snap.jpg", HTTP_GET, handleSnap);
   server.on("/mainsub", HTTP_GET, handleMainSub);  // the main camera's last sub, small (MainCam.ino)
-  server.on("/screen", HTTP_GET, handleScreen);
-  server.on("/cmd", HTTP_ANY, handleCmd);
-  server.on("/set", HTTP_ANY, whenFree<handleSet>);
+  server.on("/cmd", HTTP_ANY, ownOnly<handleCmd>);  // HTTP_ANY: a GET is told why it's refused
+  server.on("/set", HTTP_ANY, ownOnly<whenFree<handleSet>>);
 #if NIGHT_TEST
-  server.on("/night", HTTP_ANY, whenFree<handleNight>);   // night bench test (NightBench.ino)
+  server.on("/night", HTTP_ANY, ownOnly<whenFree<handleNight>>);   // night bench test (NightBench.ino)
   server.on("/raw.pgm", HTTP_GET, handleRawPgm);
 #endif
-  server.on("/airkey", HTTP_POST, whenFree<handleAirKey>);
-  server.on("/scan", HTTP_ANY, whenFree<handleScan>);  // WiFi networks and ASIAIRs for the mount step (Scan.ino)
-  server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.on("/airkey", HTTP_POST, ownOnly<whenFree<handleAirKey>>);
+  server.on("/scan", HTTP_ANY, scanRoute);  // WiFi networks and ASIAIRs for the mount step (Scan.ino)
+  server.on("/update", HTTP_POST, ownOnly<handleUpdateDone>, handleUpdateUpload);
   server.onNotFound([] {
     if (dnsCaptive == 1) {  // setting up: send the phone's internet check (or any other address) to the page
       String to = "http://";
@@ -1812,10 +1422,14 @@ void setup() {
       server.send(302, "text/plain", "");
     } else server.send(404, "text/plain", "not found");
   });
+  static const char* WANTED[] = {"Origin", "Accept-Encoding", "If-None-Match"};  // the library keeps only the headers it's told to
+  server.collectHeaders(WANTED, 3);
+#ifndef SFT_SIM
+  server.addMiddleware([](WebServer&, Middleware::Callback next) { server.count(); return next(); });
+#endif
   server.begin();
-  if (!camOk || !st4Ok) mode = Mode::ERROR;
-  if (cal.valid) logMsg(cal.drive != (uint8_t)Drive::ST4 ? "Saved calibration (by test slews) loaded."
-                                                            : "Saved calibration loaded. Recalibrate after a meridian flip or moving the finder.");
+  if (!camOk) mode = Mode::ERROR;
+  if (cal.valid) logMsg("Saved calibration (by test slews) loaded.");
   if (!targetSet()) logMsg("First-time setup: press Find the Sun. Then the finder checks it with your main camera.");
 }
 
@@ -1823,7 +1437,7 @@ void setup() {
 // The S3's own sensor: the chip, not the air (roughly 10-15 C above the air in the case; a few degrees accurate).
 // The 8 MB PSRAM modules are rated to 65 C around them, so a warning from HOT_C on the chip. Logged every
 // 10 minutes while working, with the session's highest.
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(SFT_SIM)
+#ifndef SFT_SIM
 #define HAS_TEMP 1
 #else
 #define HAS_TEMP 0
@@ -1869,9 +1483,6 @@ void loop() {
   planetStarsUpdate();
   camRelaxUpdate();
   autoStartUpdate();
-  panelUpdate();
-  tftUpdate();
-  updateLed();
   voiceUpdate();
   if (airMode()) airIdleUpdate();
   tempUpdate();
