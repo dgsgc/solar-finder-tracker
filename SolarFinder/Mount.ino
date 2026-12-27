@@ -58,6 +58,7 @@ static int axAxis = -1;          // the axis moving, or -1
 static uint32_t axUntil = 0;
 
 // Running state for slews and pulses.
+extern bool airMoveCut;  // MountAir.ino
 struct PcRun {
   PcStep step = PcStep::NONE;
   bool slewing = false;
@@ -77,6 +78,7 @@ struct PcRun {
   int sgnN = 1, sgnE = 1;
   bool thenCentre = false;
   bool secondPass = false, recalAfterCentre = false, movesDone = false;
+  uint8_t moveTries = 0;             // an ASIAIR test move made again
   bool testing = false;  // a test move or the pulse check is running
   // Pulse guides (one at a time; a second one waits its turn)
   uint32_t pulseUntil = 0;
@@ -1072,7 +1074,8 @@ void planetStarsUpdate() {
 }
 
 // A planet centred on the target: stop there with Sidereal tracking left on (nothing to put back), for the main
-// camera to capture. Planets aren't held: at about 1' a pixel they are a single pixel (see the plan).
+// camera to capture. Not held, as at about 1' a pixel a planet is a single pixel: only watched (watchSet), and moved back when it
+// has drifted out of its area. Not watched if the main camera check didn't centre it: that has to be said, and Find pressed again.
 void planetCentred() {
   pcPrevRate = -1;
   if (airMode()) airTrackKeep();
@@ -1080,6 +1083,11 @@ void planetCentred() {
   char why[200] = "";
   if (r[0] && !mcNightCentred()) snprintf(why, sizeof(why), " %s", r);
   if (mcNightCentred()) logMsg("%s is in the %s middle.", bodyUc(), visualUse ? "eyepiece's" : "main camera's");
+  if (watchSet && cfg.hold && !why[0]) {
+    planetWatch = true;
+    logMsg("%s centred: start capturing. Watching it: moved back only if it drifts more than %.1f arcmin. Tracking left at Sidereal.", bodyUc(), watchAreaArcmin());
+    return;
+  }
   nightViewKeep();
   stopFinderf("%s centred: start capturing.%s Tracking left at Sidereal.", bodyUc(), why);
 }
@@ -1109,6 +1117,7 @@ void pcBeginCal(bool thenCentre) {
   pr.thenCentre = thenCentre;
   if (thenCentre) mcNewRun();  // after a meridian flip the main camera's middle is somewhere else in the finder
   pr.secondPass = pr.movesDone = false;
+  pr.moveTries = 0;
   calStart();
 }
 
@@ -1440,6 +1449,14 @@ void pcUpdate() {
       if (west) moved = -moved;  // along the asked direction
       logMsg("Test move %s: %.0f\" in %.1f s (%.1f\"/s)%s", north ? "north" : west ? "west" : "east", fabsf(moved), secs,
              fabsf(moved) / secs, moved < 0 ? ": the other way, swapped" : "");
+      // 26 Dec 2026: a dropped link ended a test move early, and what was measured was no use. Make it again.
+      if (airMode() && (airMoveCut || fabsf(moved) / secs < 1.0f) && pr.moveTries < 2) {
+        pr.moveTries++;
+        logMsg("That test move was %s: making it again.", airMoveCut ? "cut short by a dropped link" : "hardly made");
+        testMove(north ? 0 : 2, s.x, s.y);
+        return;
+      }
+      pr.moveTries = 0;
       if (fabsf(moved) / secs < 1.0f) {
         stopFinder(airMode() ? "Calibration failed: the mount hardly moved on the ASIAIR's move command."
                              : "Calibration failed: the mount hardly moved on MoveAxis.");
@@ -1538,6 +1555,7 @@ void pcStatusJson(String& out) {
     const IPAddress c = server.client().remoteIP(), a = WiFi.softAPIP();
     out += ",\"viaAp\":"; out += apIsOn && c[0] == a[0] && c[1] == a[1] && c[2] == a[2] ? "true" : "false";
   }
+  out += ",\"away\":"; out += airMode() ? airAwayS() : 0;
   out += ",\"link\":";
   char b[112];
   if (al.open && indiMode()) snprintf(b, sizeof(b), "connected to %.30s on %s", al.name, al.ip.toString().c_str());

@@ -84,6 +84,8 @@ struct World {
   bool slewing = false;
   int airFlip = 0;               // the ASIAIR's own meridian flip: 1 swinging away, 2 coming back
   double airFlipT = 0, airFlipRa = 0, airFlipDec = 0;
+  int trackStuck = 0;             // the ASIAIR says yes to this many changes back to Sidereal and makes none of them
+  int cutMoves = 0;               // the ASIAIR link drops 4 s into this many test moves (26 Dec 2026)
   int airLoseSite = 0;           // the next this many scope_get_location get no answer
   int airLossy = 0;              // one scope_move in this many is lost: by turns only its answer, and all of it
   int airMoves = 0, airLost = 0;
@@ -423,6 +425,7 @@ std::string simAirHandle(const std::string& line) {
   else if (m == "scope_get_slew_rate") result = std::to_string(W.slewIdx);
   else if (m == "scope_set_slew_rate") W.slewIdx = atoi(params.c_str() + 1);
   else if (m == "scope_get_track_mode") result = "{\"list\":[\"Sidereal\",\"Solar\",\"Lunar\"],\"index\":" + std::string(W.trackRate == 2 ? "1" : W.trackRate == 1 ? "2" : "0") + "}";
+  else if (m == "scope_set_track_mode" && W.trackStuck > 0 && params.find("Sidereal") != std::string::npos) { W.trackStuck--; result = "0"; }  // says yes, and doesn't
   else if (m == "scope_set_track_mode") { W.trackRate = params.find("Solar") != std::string::npos ? 2 : params.find("Lunar") != std::string::npos ? 1 : 0; result = "0"; }
   else if (m == "scope_set_track_state") result = "0";
   else code = 103;
@@ -1029,6 +1032,10 @@ static void runLoop(double untilS, std::vector<Event>& ev, size_t& next, std::ve
         W.startSlew(W.bRa + 5, W.bDec + 50, nowS());
       }
       if (e.kind == 19) { W.branchW = e.a * expectedDiamPx(); W.branchX = lastSun.x + 0.8 * e.b * expectedDiamPx(); W.branchY = lastSun.y + 0.6 * e.b * expectedDiamPx(); }
+      if (e.kind == 20) W.cloud = true;
+      if (e.kind == 21) setWatch((int)e.a);
+      if (e.kind == 22) W.planetFlux = e.a;
+      if (e.kind == 23) W.startSlew(W.bRa + e.a / 15, W.bDec + e.b, nowS());  // a GoTo in the ASIAIR app, deg
       if (e.kind == 12) W.cloud = false;                     // the cloud passes
       if (e.kind == 18) { W.starBoost = e.a; nextBody = (SkyBody)W.planet; startFinder(); }  // stars brighter, Find the planet again
       if (simEcho) printf("[sim %7.1f s] event %d\n", nowS(), e.kind);
@@ -1037,6 +1044,7 @@ static void runLoop(double untilS, std::vector<Event>& ev, size_t& next, std::ve
       if (W.airFlip == 1) { W.airFlip = 2; W.pier ^= 1; W.rotDeg += 180; W.startSlew(W.airFlipRa, W.airFlipDec, nowS()); }
       else W.airFlip = 0;
     }
+    if (W.cutMoves > 0 && pr.testing && airMoving && millis() - pr.moveStart > 4000) { W.cutMoves--; airC.stop(); airConnect(); }
     loop();
     simMainTick();
     simAdvance(2000);
@@ -1141,7 +1149,7 @@ static int runScenario(const Scenario& sc, bool verbose) {
     if (fabs(raRate - wantRa) > tol * wantRa) { snprintf(b, sizeof b, "RA rate %.2fx, expected %.2fx", raRate, wantRa); fails.push_back(b); }
     if (fabs(decRate - wantDec) > tol * wantDec) { snprintf(b, sizeof b, "DEC rate %.2fx, expected %.2fx", decRate, wantDec); fails.push_back(b); }
   }
-  if (sc.expectCal && !sc.stopsHolding && (rms < 0 || rms > std::max(sc.maxHoldArcmin, holdAreaArcmin > 0 ? (double)holdAreaArcmin + 0.5 : 0.0))) { snprintf(b, sizeof b, "holding error %.2f' RMS (limit %.1f')", rms, sc.maxHoldArcmin); fails.push_back(b); }
+  if (sc.expectCal && !sc.stopsHolding && (rms < 0 || rms > std::max(sc.maxHoldArcmin, planetWatch ? watchAreaArcmin() + 1.0 : holdAreaArcmin > 0 ? (double)holdAreaArcmin + 0.5 : 0.0))) { snprintf(b, sizeof b, "holding error %.2f' RMS (limit %.1f')", rms, sc.maxHoldArcmin); fails.push_back(b); }
   // Without a meridian flip, a "wrong way" recalibration is a false alarm.
   bool flips = false;
   for (auto& e : sc.events) flips |= e.kind == 2;
@@ -1157,8 +1165,10 @@ static int runScenario(const Scenario& sc, bool verbose) {
   if (W.planet >= 0 && sc.expectCal) {  // the planet left on the target, the finder stopped
     double x, y;
     W.pos(&x, &y);
-    if (hypot(x - targetX(), y - targetY()) > 1.5 && !W.slewDead) { snprintf(b, sizeof b, "the planet is %.1f px from the target at the end", hypot(x - targetX(), y - targetY())); fails.push_back(b); }
-    if (mode != Mode::IDLE) fails.push_back("still running: a planet is centred once, then the finder stops");
+    if (hypot(x - targetX(), y - targetY()) > (planetWatch ? 1.5 + (watchAreaArcmin() + 0.5) * 60 / arcsecPerPx() : 1.5) && !W.slewDead && !(sc.stopsHolding && !strncmp(sc.name, "watch-", 6))) { snprintf(b, sizeof b, "the planet is %.1f px from the target at the end", hypot(x - targetX(), y - targetY())); fails.push_back(b); }
+    if (mode != Mode::IDLE && !planetWatch) fails.push_back("still running, but not watching the planet");
+    if (!strncmp(sc.name, "watch-", 6) && planetWatch == sc.stopsHolding) fails.push_back(planetWatch ? "still watching" : "not watching at the end");
+    if (!strncmp(sc.name, "watch-", 6) && W.trackRate != 0) fails.push_back("not tracking at the Sidereal rate");
   }
   if (sc.expectLog && !logHas(sc.expectLog)) { snprintf(b, sizeof b, "no log line \"%s\"", sc.expectLog); fails.push_back(b); }
 
@@ -1287,6 +1297,10 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.needExp = 9000; }, 2400, {}, false, true, -1, 99, "Exposure for Jupiter", true, true, true},
   {"pc-moon-night-off", "PC mode, the Moon asked for with night moves off: refuses, no slew",
    [](World& w) { w.moon = true; w.nightOff = true; }, 300, {}, false, false, -1, 99, "Night moves are off", true, false, true},
+  {"air-track-stuck", "ASIAIR mode, the Moon, Stop: the ASIAIR says yes to Sidereal but stays on Lunar once; asked again",
+   [](World& w) { w.moon = true; w.rotDeg = 300; w.trackStuck = 1; }, 900, {{600, 5, 0, 0}}, false, true, -1, 99, "Mount tracking put back to Sidereal", true, true, true},
+  {"air-track-wont", "ASIAIR mode, the Moon, Stop: the ASIAIR never leaves Lunar; the finder says so",
+   [](World& w) { w.moon = true; w.rotDeg = 300; w.trackStuck = 9; }, 900, {{600, 5, 0, 0}}, false, true, -1, 99, "tracking back to Sidereal (it stayed on Lunar)", true, true, true},
   {"air-moon", "ASIAIR mode, the Moon: Lunar tracking set (and put back on Stop), calibrate, hold with timed moves",
    [](World& w) { w.moon = true; w.rotDeg = 300; }, 2400, {}, false, true, -1, 1.0, "Slewing to the Moon", true, true},
   // Planets (15 Dec 2026): the planets-wait gate turned off for these. Mars beside Regulus (13 May 2027, 22:00 UTC).
@@ -1430,6 +1444,53 @@ static const Scenario SCENARIOS[] = {
   {"night-jupiter-busy", "Jupiter with the ASIAIR recording: no Preview, nothing saved, stopped as before",
    [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainBusy = true; }, 1500, {}, false, true, -1, 99,
    "the ASIAIR is busy", true, true, true, false, -1, 0},
+  // The ASIAIR link dropping in a test move, as on 26 Dec 2026: the fresh connection stops the mount, so it's made again.
+  {"air-cut-move", "the link drops in the first test move: made again, the right speed measured",
+   [](World& w) { w.cutMoves = 1; }, 1500, {}, false, true, -1, 99,
+   "cut short by a dropped link", true, true},
+  {"air-cut-moves", "...and again in the next one",
+   [](World& w) { w.cutMoves = 2; w.rotDeg = 120; }, 1500, {}, false, true, -1, 99,
+   "cut short by a dropped link", true, true},
+  // A planet watched once centred (27 Dec 2026): the mount left alone inside the area, moved back to the middle once outside it.
+  {"watch-still", "Jupiter watched for an hour with next to no drift: the mount never moved",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 4500, {}, false, true, -1, 99,
+   "Watching it", true, true, false, false, 2, 99, false, -1, "moving it back"},
+  {"watch-drift", "Jupiter drifting 38' an hour: moved back to the middle each time it leaves the 10' area",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.driftRa = 0.5; w.driftDec = 0.4; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 6000, {}, false, true, -1, 99,
+   "is back in the middle", true, true, false, false, 2, 99},
+  {"watch-close", "the same, watched closely (3')",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.driftRa = 0.5; w.driftDec = 0.4; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 4000, {{1, 21, 2, 0}}, false, true, -1, 99,
+   "more than 3.0 arcmin", true, true, false, false, 2, 99},
+  {"watch-narrow", "the same through a longer scope (54' picture): the area is an eighth of its shorter side",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.driftRa = 0.5; w.driftDec = 0.4; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 81; w.mainOffE = 15; w.mainOffN = 20; w.mainRot = 20; w.mainExpS = 1; }, 4000, {}, false, true, -1, 99,
+   "more than 6.8 arcmin", true, true, false, false, 2, 99},
+  {"watch-off", "watching turned off: centred once, then stopped",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.driftRa = 0.5; w.driftDec = 0.4; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 1500, {{1, 21, 0, 0}}, false, true, -1, 99,
+   "start capturing. Tracking left at Sidereal", true, true, true, false, 2, 99, false, -1, "Watching it"},
+  {"watch-off-later", "turned off on the page while watching: stopped",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 1500, {{1200, 21, 0, 0}}, false, true, -1, 99,
+   "Stopped watching", true, true, true, false, 2, 99},
+  {"watch-bump", "the mount knocked by 25 px while watching: not followed, stopped and said so",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 1800, {{1200, 1, 25, 10}}, false, true, -1, 99,
+   "isn't where it was", true, true, true, false, 2, 99, false, -1, "moving it back"},
+  {"watch-cloud", "cloud for 10 minutes while it drifts: waits, then moves it back",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.driftRa = 0.5; w.driftDec = 0.4; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 4000, {{1200, 20, 0, 0}, {1800, 12, 0, 0}}, false, true, -1, 99,
+   "is back in the middle", true, true, false, false, 2, 99},
+  {"watch-hidden", "cloud that stays: stopped after 20 minutes",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 3000, {{1200, 20, 0, 0}}, false, true, -1, 99,
+   "out of sight for 20 minutes", true, true, true, false, 2, 99, false, -1, "moving it back"},
+  {"watch-star", "Jupiter behind a small cloud, the bright stars still showing: never moved to a star",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.starBoost = 5; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 2400, {{1200, 22, 0, 0}}, false, true, -1, 99,
+   "watching it", true, true, true, false, 2, 99, false, -1, "moving it back"},
+  {"watch-goto", "the ASIAIR app moves the mount while watching: left where it was put",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 1800, {{1200, 23, 0.3, 0.4}}, false, true, -1, 99,
+   "The mount was moved, so the finder has stopped watching", true, true, true, false, 2, 99, false, -1, "moving it back"},
+  {"watch-flip", "a meridian flip in the ASIAIR app while watching: learned again, centred, watched again",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 3600, {{1500, 13, 0.2, 0.2}}, false, true, -1, 99,
+   "Meridian flip done", true, true, false, false, 2, 99},
+  {"watch-stop", "Stop while watching: tracking left at Sidereal",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; }, 1500, {{1200, 5, 0, 0}}, false, true, -1, 99,
+   "Watching it", true, true, true, false, 2, 99},
   // First-time setup on the Moon or a planet (27 Dec 2026), the finder not taking the Previews itself: the page asks.
   {"first-moon-pc", "first setup on the Moon, PC mode: the page asks, the user answers; main camera 45' off: searched with answers",
    [](World& w) { w.moon = true; w.rotDeg = 30; w.mainMode = 3; w.mainOffE = 32; w.mainOffN = 32; w.mainFieldArcmin = 30; }, 3600, {}, false, true, -1, 1.0,

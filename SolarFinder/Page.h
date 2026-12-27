@@ -229,6 +229,7 @@ select{color:var(--text)}
 <button class="row" onclick="go('focus')"><div><b>Focus check</b><small>If the finder’s lens has been knocked</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div></div>
 <div><h2 class="cap">Holding</h2><div class="rows"><label class="row"><div><b>Keep holding once centred</b><small>Off: stop once the Sun is centred</small></div><input class="sw" type="checkbox" data-k=hold ></label>
+<label class="row" id="watchrow"><div><b>Watch a planet once centred</b><small>Moves it back only if it drifts out of this area</small></div><select data-k="watch"><option value="1">10′</option><option value="2">3′, for small videos</option><option value="0">Off</option></select></label>
 <label class="row"><div><b>Close enough (px)</b><small><span id="dzeq"></span></small></div><input type="number" data-k="deadzone" step="0.1" min="0.1"></label>
 <label class="row"><div><b>Correction strength</b><small>0.1 gentle to 1 full</small></div><input type="number" data-k="aggr" step="0.05" min="0.1" max="1"></label>
 <label class="row"><div><b>Wait after a move (ms)</b></div><input type="number" data-k="settle" step="100" min="0"></label>
@@ -335,8 +336,11 @@ let clearWhy='';
 // The Sun's words, for what is being looked for; and what differs at night
 function summary(){const s=st;if(stopping&&(run(s)||s.busy||!stopped))return['Stopping','Hold on a moment.',''];if(!night(s))return sunSummary();
  const T1=tgt(),T0=T1[0].toUpperCase()+T1.slice(1),pl=!T1.startsWith('the '),q=x=>typeof x=='string'?x.replace(/[Tt]he Sun/g,m=>m[0]=='T'?T0:T1):x;
+ if(run(s)&&s.pc.away>5)return sunSummary();
  if(run(s)||starting||!s.camOk||s.mode=='error'||s.capturing||s.pc.relocating||mountBad(s)){
+  if(run(s)&&s.camOk&&s.pc.away>5)return awaySay(s);
   const m=s.mc||{};if(pl&&m.quiet&&(m.st=='sub'||m.st=='hold'))return[m.move?'Centring '+T1:'Checking '+T1,m.move?'Moving it to the middle of your main camera (move '+m.move+').':'The finder is taking Previews and finding '+T1+' in your main camera.','',90];
+  if(pl&&s.watch&&s.watch.on)return s.watch.lost>5?[T1+' is hidden','Is cloud or a tree in the way? The finder waits, and the mount keeps tracking.','warn']:holding(s)?[T1+' is centred',(s.visual?'Enjoy the view.':'Start capturing.')+' The finder moves it back only if it drifts more than '+Math.round(s.watch.r)+'′.','ok']:['Moving '+T1+' back','It had drifted away from the middle.','',85];
   if(pl&&holding(s)&&!mcBusy(s)&&m.st!='frame')return['Found '+T1,'Checking it in your main camera next.','',30];
   if(holding(s)&&!mcBusy(s)&&!(s.mc&&(s.mc.warn||s.mc.st=='sub'||s.mc.st=='hold'||s.mc.st=='fail'))&&!(s.holdS>=60))return['Holding the Moon',s.mc&&s.mc.st=='done'?'Centred in your main camera. Start imaging.':'Centred. Start imaging.','ok'];
   if(s.mode=='finding'&&!(s.pc.search>0))return['Finding '+T1,'The mount is moving, then the finder sets its exposure. Keep cables clear.','',30];
@@ -346,13 +350,15 @@ function summary(){const s=st;if(stopping&&(run(s)||s.busy||!stopped))return['St
  if(/ centred: /.test(w))return[w.split(' centred: ')[0]+' is centred',(s.visual?'Enjoy the view.':'Start capturing.')+' The mount keeps tracking the stars.','ok'];
  if(w)return['Stopped',w.replace(/[.:]? Stopped\.?$/,'.'),'bad'];
  if(stopped)return['Stopped','The mount is still tracking. Put both solar filters back on before you use it on the Sun.',''];
- return['Ready for '+T1,!s.targetSet?'Press Find. The first time, it also learns how your mount moves.':pl?'The finder puts it in your main camera, then stops.':'The finder centres the Moon and holds it.',''];}
+ return['Ready for '+T1,!s.targetSet?'Press Find. The first time, it also learns how your mount moves.':pl?'The finder centres it, then '+(s.watch&&s.watch.set?'moves it back if it drifts.':'stops.'):'The finder centres the Moon and holds it.',''];}
+const awaySay=s=>['Reconnecting to your '+mname(s),'It hasn’t answered for a moment. The finder carries on by itself as soon as it does.','warn'];
 function sunSummary(){const s=st,mc=s.mc||{},r=run(s),nm=mname(s);
  if(!s.camOk)return['No finder camera','Check its ribbon cable is pushed fully in and the latch is closed, then try again.','bad'];
  if(s.exp=='nofilter'&&!night(s))return['Check the solar film','The picture is far too bright. Point the scope away from the Sun, then check the film in the finder’s cap.','bad'];
  if(s.capturing)return['Setting the target','Hands off the scope while it measures.','warn',s.tcPct>=0?s.tcPct:5];
  if((starting||s.busy=='start')&&!r)return[!linkOk(s)?'Connecting':'Starting',!linkOk(s)?'Talking to your '+nm+'. This can take up to 20 seconds.':'',''  ,8];
  if(r){
+  if(s.pc.away>5)return awaySay(s);
   if(mcBusy(s)&&s.sun.covered!=2)return mcSay(s);
   if(mc.quiet&&(mc.st=='sub'||mc.st=='hold')&&s.sun.covered!=2)return['Checking your camera',mc.msg||'Centring the Sun in your main camera.','',85];
   if(s.mode=='centring'&&s.sun.covered==2)return['Something’s in the way','Branches or cloud are covering the Sun. The finder waits for it to clear, and the mount keeps tracking.','warn'];
@@ -431,11 +437,11 @@ function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.
  T('dnp',nt?tgt()[0].toUpperCase()+tgt().slice(1)+' is '+(vis?'centred in your eyepiece':'in your main camera')+'. The Sun, Moon and planets all use this setup from now on. Put both solar filters back on before you use the Sun.':vis?'The Sun is centred in your eyepiece and the finder is holding it.':'The Sun is centred in your main camera and the finder is holding it.');
  // Setup: WiFi and mount
  if(sc=='wifi'&&!wifiScanned)wifiScan();if(sc=='pass')T('pname',wifiPick);
- if(sc=='found'){const rc=!lk&&joined(s)&&!scanning&&!several?reached(s):null;const j=joined(s),jn=!j&&Date.now()-savedAt<30000;hide('mtok',!lk);hide('mlist',lk||!!rc);if(!lk&&j&&!rc&&autoFind!==s.pc.ssid){autoFind=s.pc.ssid;mountScan();}
+ if(sc=='found'){const rc=!lk&&joined(s)&&!scanning&&!several?reached(s):null;const j=joined(s),jn=!j&&Date.now()-savedAt<30000;hide('mtok',!lk);hide('mlist',lk||!!rc);if(!lk&&j&&!rc&&autoFind!==s.pc.ssid){autoFind=s.pc.ssid;knownMount();}
   const okNow=lk||!!rc||scanning||jn;hide('mtwifi',okNow||!j);hide('mthand',okNow);  // only when something's wrong: they're under Settings too
  
-  T('mth',rc?rc[0]:lk?'Found your '+mname(s):!j?(jn?'Joining '+s.pc.ssid:'Can’t join '+s.pc.ssid):scanning?'Looking for your mount':several?'Which mount is yours?':s.pc.err?'Can’t reach your '+mname(s):'Can’t find your mount');
-  T('mtp',rc?rc[1]:lk?'It’s connected and your mount is answering.':!j?(jn?'This takes a few seconds.':'Check the password, and that the finder is in range.'):scanning?'Checking your WiFi for the mount. This takes about 30 seconds.':several?'The finder found more than one on '+s.pc.ssid+'.':s.pc.err?s.pc.err:'Is your ASIAIR, rig or PC switched on, and on '+s.pc.ssid+'?');
+  T('mth',rc?rc[0]:lk?'Found your '+mname(s):!j?(jn?'Joining '+s.pc.ssid:'Can’t join '+s.pc.ssid):trying?'Connecting to your '+mname(s):scanning?'Looking for your mount':several?'Which mount is yours?':s.pc.err?'Can’t reach your '+mname(s):'Can’t find your mount');
+  T('mtp',rc?rc[1]:lk?'It’s connected and your mount is answering.':!j?(jn?'This takes a few seconds.':'Check the password, and that the finder is in range.'):trying?(s.pc.relocating?'It isn’t at its usual address, so the finder is searching this WiFi.':'Trying the one it already knows.'):scanning?'Checking your WiFi for the mount. This takes about 30 seconds.':several?'The finder found more than one on '+s.pc.ssid+'.':s.pc.err?s.pc.err:'Is your ASIAIR, rig or PC switched on, and on '+s.pc.ssid+'?');
   T('mtn',mname(s));T('mta',s.pc.link.replace('connected to ','').replace(/ \(device.*/,''));
   T('mtgo',lk?'Use this mount':rc?'Try again':j?'Look again':'Choose the WiFi again');$('mtgo').hidden=!lk&&(jn||scanning);$('mtgo').className='btn '+(several&&!lk?'quiet':'main');}
  const wq=mountBad(s)&&!scanning&&!starting&&!s.busy&&reached(s);if(wq&&wq[2]&&s.pc.err&&(sc=='found'||sc=='home')&&!document.hidden&&Date.now()-askAt>8000){askAt=Date.now();askErr=s.pc.err;send1('pctest',15000);}
@@ -463,7 +469,7 @@ function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.
  $('mcagain').disabled=nt||!hold||mcBusy(s);$('tgtbtn').disabled=s.body!='Sun'||s.capturing||!s.targetSet||!s.camOk;$('calbtn').disabled=r||s.capturing||!s.camOk;
  hide('keyrow',!air||vis);T('keyst',keyBusy?'Reading the file…':s.airKey?'Key loaded':'No key yet');$('keybtn').disabled=!!keyBusy;hide('keyrm',!s.airKey);hide('exprow',!(air&&s.airKey&&s.sunExpUs));T('expv',s.sunExpUs?(s.sunExpUs>=1e5?(s.sunExpUs/1e6).toFixed(2)+' s':+(s.sunExpUs/1e3).toPrecision(3)+' ms'):'');
  if(s.frameSizes&&$('frsel').options.length!==s.frameSizes.length)$('frsel').innerHTML=s.frameSizes.map((n,i)=>'<option value="'+i+'">'+n.replace('x',' × ')+'</option>').join('');
- const ex={frame:s.frameSize,use:s.visual?1:0,relay:s.relay||''};
+ const ex={frame:s.frameSize,use:s.visual?1:0,relay:s.relay||'',watch:s.watch?s.watch.set:1};hide('watchrow',!canN);
  document.querySelectorAll('[data-k]:not([data-pc])').forEach(e=>{if(e===document.activeElement&&e.type!='checkbox'||e.dataset.busy)return;const k=e.dataset.k,v=k in s.cfg?s.cfg[k]:ex[k];if(e.type=='checkbox')e.checked=!!v;else if(v!==undefined)e.value=v;});
  const am=px=>(px*s.arcsecPerPx/60).toFixed(1)+'′ on the sky';T('dzeq',am(s.cfg.deadzone));
  ['aec','gain'].forEach(k=>document.querySelector('[data-k='+k+']').disabled=!!s.cfg.autoexp);
@@ -573,6 +579,15 @@ function savePass(e,hand){if(e)e.preventDefault();const i=$(hand?'wpass2':'wpass
 const KIND={1:'PC (ASCOM)',2:'ASIAIR',3:'INDI rig'};
 function useMount(m){const host=m.kind==2&&m.gw?'':m.addr;let q='drive='+m.kind+'&ahost='+encodeURIComponent(host);if(m.kind==1)q+='&aport='+m.port;
  return post('/set?'+q,{method:'POST'}).then(poll).then(()=>cmd('pctest'));}
+// The mount it already knows first; every address on the WiFi only if that one doesn't answer.
+let trying=0;
+async function knownMount(){if(!st.pc.host)return mountScan();
+ scanning=trying=1;let ok=0;
+ try{for(let k=0;k<2&&!ok;k++){const h=st.pc.host;render();await send1('pctest',15000);const t0=Date.now();
+   do{await wait(400);await poll();ok=linkOk(st)||!!reached(st)&&!!st.pc.err;}while(!ok&&(st.busy||st.pc.relocating||Date.now()-t0<2500)&&Date.now()-t0<60000);
+   if(!ok&&st.pc.host===h)break;}}  // at a new address: once more
+ finally{trying=scanning=0;}
+ if(ok)render();else return mountScan();}
 function mountScan(b){scanning=1;several=0;return scanRun('mounts',$(b?'mlist2':'mlist'),b,(box,r,msg)=>{if(!r.items.length)return b?msg('No mount found on '+esc(r.net)+'. Is the ASIAIR, rig or PC switched on and on this WiFi?',1):box.innerHTML='';
  const port=m=>m.kind==1&&m.port!=11111?':'+m.port:'',lab=m=>KIND[m.kind]+' at '+esc(m.addr)+port(m);
  if(r.items.length==1){msg('Found '+lab(r.items[0])+'. Testing it…');return useMount(r.items[0]).then(()=>msg('Found '+lab(r.items[0])+'.'));}

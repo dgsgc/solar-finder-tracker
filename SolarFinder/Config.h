@@ -6,10 +6,14 @@
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.7"  // the release number (tools/build_release.sh); 0.x until the first sale
+#define FW_VERSION "0.9.8"  // the release number (tools/build_release.sh); 0.x until the first sale
 // The Moon and planets: on since 0.9.7. 0 hides them on the page and refuses planets.
 #ifndef MOON_PLANETS
 #define MOON_PLANETS 1
+#endif
+// First set-up over Bluetooth (Ble.ino), for the phone app: on since 0.9.8. 0 leaves it out.
+#ifndef BLE_SETUP
+#define BLE_SETUP 1
 #endif
 // The night camera bench commands (NightBench.ino): never in a release (tools/build_release.sh sets 0).
 #ifndef NIGHT_TEST
@@ -71,6 +75,15 @@ constexpr uint32_t WAIT_TIMEOUT_MS = 600000;   // give up waiting for the sun af
 // middle wanders by up to 3', so then the area is twice as big. The Sun is about 32' across.
 constexpr float    HOLD_AREA_ARCMIN = 5.0f;
 constexpr int      HOLD_OUT_READS   = 4;
+// A planet once centred: the mount is left alone while it's inside this area, and moved back to the middle once when it has
+// been outside in WATCH_OUT_READS readings in a row. Smaller in a narrow main camera picture:
+// never more than 1/WATCH_FIELD_SHARE of its shorter side. The settings: off, normal, close (a small video window).
+constexpr float    WATCH_ARCMIN       = 10.0f;
+constexpr float    WATCH_CLOSE_ARCMIN = 3.0f;
+constexpr float    WATCH_MIN_ARCMIN   = 2.0f;   // single readings wander by half an arcminute
+constexpr float    WATCH_FIELD_SHARE  = 8.0f;
+constexpr int      WATCH_OUT_READS    = 8;
+constexpr uint32_t WATCH_JUMP_MS      = 60000;  // somewhere else for this long: moved by someone, so stop watching
 constexpr float    JUMP_PX         = 10.0f;    // a move this much bigger than our own pulses = someone slewed
 
 // ---------------- PC mode (ASCOM Alpaca) ----------------

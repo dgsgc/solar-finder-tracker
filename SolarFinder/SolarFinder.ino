@@ -28,6 +28,7 @@
 #include "SkyBody.h"
 #include "MoonLimb.h"
 #include "PointFind.h"
+#include "Sharpness.h"
 #include "StarPos.h"
 #include "FilmCheck.h"
 #include "WebGuard.h"
@@ -130,6 +131,12 @@ uint32_t waitUntil = 0;
 int centredCount = 0;
 float holdAreaArcmin = HOLD_AREA_ARCMIN;  // 0: corrects every small drift, as up to 0.9.6 (the simulator tries both)
 static int holdOut = 0;                   // readings in a row outside the area
+// A planet, once centred: watched, and moved back only when it has drifted out of its area (Config.h, WATCH_*).
+uint8_t watchSet = 1;                     // 0 off (centred once, then stops), 1 normal, 2 close
+bool planetWatch = false;                 // watching one now
+static bool watchMoved = false;           // someone else moved the mount meanwhile
+static uint32_t watchJumpAt = 0;          // since when the planet has been somewhere else
+float mainFieldArcmin = 0;                // the main camera's shorter side on the sky, learned while centring (0: not known)
 static bool heldCover = false;            // it was held when something came in front: carries on without centring again
 uint32_t holdSinceMs = 0;    // when this run first reached HOLDING (0: not yet)
 float holdMaxErrPx = 0;      // worst error measured since then
@@ -313,6 +320,28 @@ float expectedDiamPx() {
   return cfg.focalMm * SUN_DIAMETER_RAD / (sensorWidthMm / frameW);
 }
 
+void loadWatch() {
+  prefs.begin("solarfinder", true); watchSet = min((int)prefs.getInt("watch", 1), 2); mainFieldArcmin = prefs.getFloat("mainfield", 0); prefs.end();
+}
+void setWatch(int v) {
+  v = constrain(v, 0, 2);
+  if (v == watchSet) return;
+  watchSet = v;
+  prefs.begin("solarfinder", false); prefs.putInt("watch", v); prefs.end();
+  logMsg(v == 0 ? "Planets: centred once, then left alone." : "Planets: watched once centred, %s.", v == 2 ? "closely" : "normally");
+  if (!v && planetWatch) stopFinder("Stopped watching: turned off on the page.");
+}
+// Learned each time the main camera is centred; 0 forgets it (another scope or camera).
+void setMainField(float arcmin) {
+  if (fabsf(arcmin - mainFieldArcmin) <= 0.1f * mainFieldArcmin) return;
+  mainFieldArcmin = arcmin;
+  prefs.begin("solarfinder", false); prefs.putFloat("mainfield", arcmin); prefs.end();
+}
+float watchAreaArcmin() {
+  float a = watchSet == 2 ? WATCH_CLOSE_ARCMIN : WATCH_ARCMIN;
+  if (mainFieldArcmin > 0) a = min(a, mainFieldArcmin / WATCH_FIELD_SHARE);
+  return max(a, WATCH_MIN_ARCMIN);
+}
 void loadNightMoves() { prefs.begin("solarfinder", true); nightMoves = prefs.getBool("nightmoves", false); prefs.end(); }
 void setNightMoves(bool on) {
   if (on == nightMoves) return;
@@ -428,6 +457,7 @@ void stopFinder(const char* why) {
   findBody = SkyBody::SUN;  // the next look is for the Sun again
   findBodyDiamAs = 0;
   if (!nightView()) nightExposureEnd();
+  planetWatch = false;
   mode = Mode::IDLE;
   phase = Phase::MEASURE;
   logMsg("%s", why);
@@ -527,6 +557,8 @@ void beginCentring() {
   holdMaxErrPx = 0;
   lostSince = coverSince = coverClearMs = 0;
   holdOut = 0; heldCover = false;
+  planetWatch = watchMoved = false;
+  watchJumpAt = 0;
   jumpReset();
   dc = DriftCheck();
   logMsg("Centring on target (%.1f, %.1f)", targetX(), targetY());
@@ -555,10 +587,15 @@ static bool airMissRetry() {
   return true;
 }
 
+// Moving a watched planet back went wrong: stop, rather than learn the mount again (big moves) in the middle of a capture.
+static void watchLost() {
+  stopFinderf("Moving %s back to the middle didn't work, so the finder has stopped. Press Find to centre it again.", bodyThe());
+}
 void centreStep(const SunResult& s) {
   const uint32_t now = millis();
   // The ASIAIR flipping or slewing the mount: keep off until it's done. Asked at once if the Sun vanished or jumped.
   if (airYield(s, (!s.found && !lostSince) || jumpPx(s) > JUMP_PX)) {
+    if (planetWatch && centredCount >= 2 && mode == Mode::CENTRING) watchMoved = true;
     lostSince = 0;
     centredCount = 0;
     heldCover = false;
@@ -566,6 +603,8 @@ void centreStep(const SunResult& s) {
     if (mode == Mode::CENTRING && airYielding()) waitMs(500);
     return;
   }
+  // A planet being watched: whoever moved the mount wants it where it is now, so it isn't moved back.
+  if (planetWatch && watchMoved) { stopFinderf("The mount was moved, so the finder has stopped watching %s. Press Find to centre it again.", bodyThe()); return; }
   // Behind branches or a cloud's edge: its centre can't be told, so leave the mount alone until it can.
   if (s.covered && !s.sure) {
     if (!coverSince) { coverSince = max(1UL, (unsigned long)now); logMsg("Something is in front of the Sun (branches or cloud?): waiting for it to clear. The mount keeps tracking."); }
@@ -590,6 +629,8 @@ void centreStep(const SunResult& s) {
     if (coverSince) {  // behind something it was already passing: the same patience
       jumpReset();
       if (now - coverSince > COVER_MAX_MS) { stopFinder("Something has been in front of the Sun for 20 minutes. Stopped."); return; }
+    } else if (planetWatch) {  // the mount tracks the stars, and the planet with them: no hurry
+      if (now - lostSince > COVER_MAX_MS) { stopFinderf("%s has been out of sight for 20 minutes, so the finder has stopped watching it.", bodyUc()); return; }
     } else if (now - lostSince > cfg.lostTimeoutMs) { stopFinderf("%s lost for too long. Stopped.", bodyUc()); return; }
     waitMs(1000);
     return;
@@ -597,6 +638,16 @@ void centreStep(const SunResult& s) {
   if (lostSince) { logMsg("%s back in view.", bodyUc()); lostSince = 0; }
 
   const float jump = jumpPx(s);
+  if (planetWatch) {  // a drift is slow: somewhere else at once is a star seen instead, or a mount moved by hand. Never follow it.
+    if (jump <= JUMP_PX) watchJumpAt = 0;
+    else {
+      if (!watchJumpAt) { watchJumpAt = max(1UL, (unsigned long)now); logMsg("%s jumped %.0f px: leaving the mount alone.", bodyUc(), jump); }
+      if (now - watchJumpAt > WATCH_JUMP_MS)
+        stopFinderf("%s isn't where it was, so the finder has stopped watching it. Was the mount moved? Press Find to centre it again.", bodyUc());
+      else waitMs(cfg.guideEveryMs);
+      return;
+    }
+  }
   if (jump > JUMP_PX && isPlanet(findBody) && !jc.once) {  // one frame with a speck or a star picked instead: look again
     jc.once = true;
     waitMs(500);
@@ -630,6 +681,7 @@ void centreStep(const SunResult& s) {
       const float share = (dc.ax * dc.ex + dc.ay * dc.ey) / e2;  // 1 = moved as pushed, -1 = the opposite way
       dc = DriftCheck();
       if (share < WRONGWAY_RATIO && (!pcHasPier() || airMode())) {  // with a side of pier: pcCheckPier()
+        if (planetWatch) { watchLost(); return; }
         logMsg("%s moved the wrong way (%.0f%% of the way it was pushed): the calibration doesn't match "
                "(meridian flip?). Calibrating again.", bodyTheUc(), share * 100);
               beginCalibration(true);
@@ -665,6 +717,7 @@ void centreStep(const SunResult& s) {
       return;
     }
     if (lastErrPx > before * 1.3f + 2.0f) {
+      if (planetWatch) { watchLost(); return; }
       logMsg("%s moved the wrong way after a centring slew (%.0f px off, was %.0f): the calibration doesn't match "
              "(meridian flip?). Calibrating again.", bodyTheUc(), lastErrPx, before);
       beginCalibration(true);
@@ -672,12 +725,12 @@ void centreStep(const SunResult& s) {
     }
   }
   if (holdSinceMs) holdMaxErrPx = max(holdMaxErrPx, lastErrPx);
-  const bool settled = holdAreaArcmin > 0 && cfg.hold && !isPlanet(findBody) && !mcNeedsExact();
+  const bool settled = holdAreaArcmin > 0 && cfg.hold && (planetWatch || !isPlanet(findBody)) && !mcNeedsExact();
   if (heldCover) { heldCover = false; if (settled) centredCount = 2; }
   if (settled && centredCount >= 2 && lastErrPx > cfg.deadzonePx) {  // centred before: leave the mount alone inside the area
-    const float area = holdAreaArcmin * (s.covered ? 2 : 1);
+    const float area = planetWatch ? watchAreaArcmin() : holdAreaArcmin * (s.covered ? 2 : 1);
     if (lastErrPx * arcsecPerPx() / 60 <= area) holdOut = 0;
-    else if (++holdOut >= HOLD_OUT_READS) {
+    else if (++holdOut >= (planetWatch ? WATCH_OUT_READS : HOLD_OUT_READS)) {
       holdOut = 0;
       centredCount = 0;
       logMsg("%s has drifted %.1f arcmin from the middle: moving it back.", bodyTheUc(), lastErrPx * arcsecPerPx() / 60);
@@ -689,7 +742,8 @@ void centreStep(const SunResult& s) {
     centredCount++;
     if (centredCount == 2 && !holdSinceMs) { holdSinceMs = max(1UL, (unsigned long)now); holdMaxErrPx = lastErrPx; }
     if (centredCount == 2) logMsg("Centred: error %.2f px (%.0f arcsec).", lastErrPx, lastErrPx * arcsecPerPx());
-    if (isPlanet(findBody) && centredCount >= 2 && !mcNightPending()) { planetCentred(); return; }  // planets aren't held (too small)
+    if (planetWatch && centredCount == 2) logMsg("%s is back in the middle: leaving the mount alone.", bodyUc());
+    if (isPlanet(findBody) && centredCount >= 2 && !planetWatch && !mcNightPending()) { planetCentred(); if (!planetWatch) return; }
     if (!cfg.hold && centredCount >= 2) { stopFinder("Centred. Stopped (hold is off)."); return; }
     waitMs(cfg.guideEveryMs);
     return;
@@ -995,6 +1049,8 @@ void handleStatus() {
   out += ",\"filtersOff\":"; out += filtersOff ? "true" : "false";
   out += ",\"filtersOk\":"; out += filtersTicked ? "true" : "false";
   out += ",\"nightMoves\":"; out += nightMoves ? "true" : "false";
+  { char t[80]; snprintf(t, sizeof(t), ",\"watch\":{\"on\":%s,\"set\":%d,\"r\":%.1f,\"lost\":%d}", planetWatch ? "true" : "false", watchSet, watchAreaArcmin(),
+             planetWatch && lostSince ? (int)((millis() - lostSince) / 1000) : 0); out += t; }
   out += ",\"nightTest\":"; out += MOON_PLANETS ? "true" : "false";
   out += ",\"filmCheck\":"; out += filmCheck ? "true" : "false";
   out += ",\"visual\":"; out += visualUse ? "true" : "false";
@@ -1179,7 +1235,7 @@ void handleCmd() {
   } else if (c == "resettarget") {
     mcCancel();
     mcSetFramed(false);
-    cfg.targetX = cfg.targetY = -1; saveSettings();
+    cfg.targetX = cfg.targetY = -1; saveSettings(); setMainField(0);
     logMsg("Target cleared. Press Find to do the first-time setup again.");
   } else if (c == "forgetexp") {
     shootForget();
@@ -1234,6 +1290,7 @@ void handleSet() {
   if (server.hasArg("focal"))     cfg.focalMm = constrain(server.arg("focal").toFloat(), 2.0f, 200.0f);
   if (server.hasArg("nightmoves")) setNightMoves(server.arg("nightmoves").toInt() != 0);
   if (server.hasArg("filmcheck")) setFilmCheck(server.arg("filmcheck").toInt() != 0);
+  if (server.hasArg("watch"))     setWatch(server.arg("watch").toInt());
   if (server.hasArg("use"))       setVisual(server.arg("use").toInt() != 0);
   if (server.hasArg("relay"))     setRelay(server.arg("relay").c_str());
   if (server.hasArg("frame") && server.arg("frame").toInt() != frameIdx) {
@@ -1406,6 +1463,7 @@ void setup() {
   loadPrefs();
   loadFrameOption();
   loadNightMoves();
+  loadWatch();
   loadFiltersOff();
   loadFilmCheck();
   loadVisual();
@@ -1512,6 +1570,7 @@ void loop() {
   controlsUpdate();
   handleSerial();
   improvUpdate();
+  bleUpdate();
   updateTargetCapture();
   if (mode != Mode::ERROR) updateFinder();  // while setting the target the mode is IDLE: preview only
   mcUpdate();

@@ -5,10 +5,10 @@ built with the parts below, which keep their own licences. Each one's source and
 the link given.
 
 ## Built into the firmware
-| Part | Version used for 0.9.6 | Licence | Source |
+| Part | Version used for 0.9.8 | Licence | Source |
 |---|---|---|---|
 | Arduino core for the ESP32 (arduino-esp32) | 3.3.2 | LGPL-2.1-or-later | https://github.com/espressif/arduino-esp32 |
-| ESP-IDF (Espressif's framework, built into the core above), including lwIP, FreeRTOS, mbed TLS and miniz | as shipped with arduino-esp32 3.3.2 | Apache-2.0 (lwIP: BSD-3-Clause; FreeRTOS: MIT; mbed TLS: Apache-2.0; miniz: MIT) | https://github.com/espressif/esp-idf |
+| ESP-IDF (Espressif's framework, built into the core above), including lwIP, FreeRTOS, mbed TLS, miniz and the Bluetooth stack | as shipped with arduino-esp32 3.3.2 | Apache-2.0 (lwIP: BSD-3-Clause; FreeRTOS: MIT; mbed TLS: Apache-2.0; miniz: MIT) | https://github.com/espressif/esp-idf |
 | esp32-camera (camera driver and JPEG conversion) | as shipped with arduino-esp32 3.3.2 | Apache-2.0 | https://github.com/espressif/esp32-camera |
 
 The Arduino core is LGPL-2.1: you can rebuild the firmware with your own changed copy of it from this

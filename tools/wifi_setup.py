@@ -176,7 +176,7 @@ def main():
         print(f"Joined and saved. Open http://sft.local or {url}")
     else:
         sys.exit("It couldn't join. If that WiFi reaches here, the password is probably wrong and nothing was changed.\n"
-                 "If it's out of range here (a garden WiFi, say), it's saved and the finder joins it when it gets there.")
+                 "If it's out of range or very weak here (a garden WiFi, say), it's saved and the finder joins it when it gets there.")
 
 
 if __name__ == "__main__":

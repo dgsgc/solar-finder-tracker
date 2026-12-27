@@ -37,8 +37,8 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.7, an early release. New in 0.9.7: the Moon and planets, the solar filters confirmed after every power loss,
-and a simpler page. The optional voice and *Start by itself* are gone (0.9.5 is the last release with them).
+Version 0.9.8, an early release. New in 0.9.8: first set-up over Bluetooth for the coming iPhone and iPad app, planets
+watched once centred, a better Focus check, and a steadier link to the ASIAIR.
 
 Works with a ZWO AM3N through an ASIAIR, on the Sun, the Moon, Jupiter and Mars.
 
@@ -47,6 +47,8 @@ Not tested yet:
 - alt-az mounts, and a meridian flip while it's holding;
 - Venus and Saturn, and first-time setup on the Moon or a planet;
 - close-up planet imaging through a long scope;
+- watching a planet after it's centred (new in 0.9.8), on a real sky;
+- the new Focus check on the real Sun or Moon;
 - pressing Stop while the ASIAIR is taking a Preview.
 
 Feedback: the form on the project page.

@@ -940,7 +940,10 @@ static void mcJudge(bool sun, bool fromSub) {
   const bool mapped = mc.nObs >= 2 && mcFitM(&both);
   if (both) mc.mOk = true;
   if (hypotf(cw - v.cx, ch - v.cy) < mcTol(v)) {
-    if (mapped) mc.mOk = true;  // the map just put it in the middle
+    if (mapped) {  // the map just put it in the middle
+      mc.mOk = true;
+      if (mc.autoSrc && !mcCropped()) setMainField(shortSide / sqrtf(fabsf(mc.m[0] * mc.m[3] - mc.m[1] * mc.m[2])) * arcsecPerPx() / 60);
+    }
     mc.centred = true;
     mcSetFramed(false);
     mcSucceed("The Sun is centred in your main camera.");

@@ -34,6 +34,9 @@ static const uint8_t {name}_GZ[] PROGMEM = {{
 static_assert(pageSum({var}, sizeof({var}) - 1) == {name}_GZ_OF, "{src} has changed: run tools/pack_page.py");
 #endif
 """, "utf-8")
+    demo = d.parent / "app/ios/SFT/DemoPage.html"  # the app's demo shows the same page (DemoFinder.swift)
+    if name == "PAGE" and demo.exists():
+        demo.write_bytes(page)
     print(f"{src}: page {len(page)} bytes, compressed {len(gz)}")
 
 

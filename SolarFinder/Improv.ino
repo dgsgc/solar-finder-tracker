@@ -9,6 +9,7 @@ static improv::Parser impIn;
 static bool impTrying = false;
 static uint32_t impSince = 0;
 static char impOldSsid[33], impOldPass[65];
+static bool impBle = false;  // the question came over Bluetooth (Ble.ino): so do the answers
 
 #ifdef SFT_SIM
 bool improvFeed(uint8_t) { return false; }
@@ -16,6 +17,9 @@ void improvUpdate() {}
 bool improvHeader() { return false; }
 #else
 static void impSend(uint8_t type, const uint8_t* d, uint8_t len) {
+#if BLE_SETUP
+  if (impBle) { bleAnswer(type, d, len); return; }
+#endif
   uint8_t out[improv::MAX_PACKET + 1];
   Serial.write(out, improv::build(out, type, d, len));
 }
@@ -55,10 +59,19 @@ static void impScan() {
   impResult(improv::CMD_SCAN, nullptr, 0);  // the end of the list
 }
 
+static void impRun(const uint8_t* d, size_t len);
 static void impHandle() {
-  const uint8_t* d = impIn.data();
   if (impIn.type() != improv::TYPE_RPC) return;
-  if (impIn.len() < 2 || d[1] + 2 > impIn.len()) { impByte(improv::TYPE_ERROR, improv::ERR_BAD_PACKET); return; }
+  if (!impTrying) impBle = false;
+  impRun(impIn.data(), impIn.len());
+}
+// A question from Bluetooth: the same commands (Ble.ino).
+void improvFromBle(const uint8_t* d, size_t len) {
+  if (!impTrying) impBle = true;
+  impRun(d, len);
+}
+static void impRun(const uint8_t* d, size_t len) {
+  if (len < 2 || (size_t)d[1] + 2 > len) { impByte(improv::TYPE_ERROR, improv::ERR_BAD_PACKET); return; }
   const bool stopped = mode == Mode::IDLE || mode == Mode::ERROR;
   switch (d[0]) {
     case improv::CMD_STATE:
@@ -111,7 +124,7 @@ void improvUpdate() {
   if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == pc.ssid) {
     impTrying = false;
     pcSave();
-    logMsg("WiFi set over USB: joined '%s', saved. Open http://%s.local or http://%s", pc.ssid, hostName(), WiFi.localIP().toString().c_str());
+    logMsg("WiFi set over %s: joined '%s', saved. Open http://%s.local or http://%s", impBle ? "Bluetooth" : "USB", pc.ssid, hostName(), WiFi.localIP().toString().c_str());
     impJoined(improv::CMD_WIFI);
     return;
   }
@@ -119,14 +132,15 @@ void improvUpdate() {
   impTrying = false;
   const int n = impSearch();
   bool seen = n <= 0;  // a failed search proves nothing: treat it as in range
-  for (int i = 0; i < n; i++) seen |= WiFi.SSID(i) == pc.ssid;
+  // Too weak to join from here, and it never turned the password down: as good as out of range.
+  for (int i = 0; i < n; i++) seen |= WiFi.SSID(i) == pc.ssid && (WiFi.RSSI(i) > -80 || staRefused());
   WiFi.scanDelete();
   if (seen) {
-    logMsg("WiFi set over USB: couldn't join '%s' (wrong password?). Not saved.", pc.ssid);
+    logMsg("WiFi set over %s: couldn't join '%s' (wrong password?). Not saved.", impBle ? "Bluetooth" : "USB", pc.ssid);
     strlcpy(pc.ssid, impOldSsid, sizeof(pc.ssid));
     strlcpy(pc.pass, impOldPass, sizeof(pc.pass));
   } else {
-    logMsg("WiFi set over USB: '%s' isn't in range here. Saved: the finder joins it where it is.", pc.ssid);
+    logMsg("WiFi set over %s: '%s' isn't in range here, or too weak. Saved: the finder joins it where it is.", impBle ? "Bluetooth" : "USB", pc.ssid);
     pcSave();
   }
   pcWifiBegin();

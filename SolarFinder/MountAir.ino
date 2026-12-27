@@ -38,6 +38,9 @@ static void airLoadSigns() {
 }
 
 static bool airSend(const char* method, const char* params, uint32_t timeoutMs);
+#ifndef SFT_SIM
+#include "mdns.h"
+#endif
 bool airNoAnswer = false;  // the saved address didn't answer: Scan.ino searches the WiFi in case it changed
 
 // ---- Astro Rig Monitor's relay (9 Dec 2026, owner) ----
@@ -128,20 +131,34 @@ static bool airRelayFind() {
   if (WiFi.status() != WL_CONNECTED) return false;
   static bool searched = false;  // the first search after start-up often finds nothing (tried 9 Dec 2026): ask twice
   int n = 0;
-  runAside([&n] { n = MDNS.queryService("arm", "tcp"); if (n <= 0 && !searched) n = MDNS.queryService("arm", "tcp"); return true; });
+  mdns_result_t* all = nullptr;
+  runAside([&] {
+    for (int k = 0; k < (searched ? 1 : 2) && !all; k++) mdns_query_ptr("_arm", "_tcp", 3000, 8, &all);
+    return true;
+  });
   searched = true;
-  if (n <= 0) logMsg("No Astro Rig Monitor found on the WiFi: connecting to the ASIAIR directly.");
-  for (int i = 0; i < n; i++) {
-    uint16_t p, p47;
-    if (!(uint32_t)MDNS.address(i)) { logMsg("Astro Rig Monitor '%s' found, but not its address.", MDNS.hostname(i).c_str()); continue; }
-    if (!runAside([&] { return relayAsk(MDNS.address(i), MDNS.port(i), al.ip, &p, &p47); }))
-      logMsg("Astro Rig Monitor at %s:%u doesn't relay the ASIAIR at %s (it said: %.60s).", MDNS.address(i).toString().c_str(), MDNS.port(i), al.ip.toString().c_str(), relayLastReply);
-    else {
-      airRelayIp = MDNS.address(i); airRelayPort = p; airRelayPort47 = p47;
+  if (!all) logMsg("No Astro Rig Monitor found on the WiFi: connecting to the ASIAIR directly.");
+  // A computer with both a cable and WiFi has an address for each, and one may not answer from here (26 Dec 2026: 10 minutes
+  // without the mount): try them all.
+  bool got = false;
+  for (mdns_result_t* r = all; r && !got && !stopAsked; r = r->next) {
+    for (mdns_ip_addr_t* q = r->addr; q && !got && !stopAsked; q = q->next) {
+      if (q->addr.type != ESP_IPADDR_TYPE_V4) continue;
+      n++;
+      const IPAddress at(q->addr.u_addr.ip4.addr);
+      uint16_t p, p47;
+      if (!runAside([&] { return relayAsk(at, r->port, al.ip, &p, &p47); })) {
+        logMsg("Astro Rig Monitor at %s:%u doesn't relay the ASIAIR at %s (it said: %.60s).", at.toString().c_str(), r->port, al.ip.toString().c_str(), relayLastReply);
+        continue;
+      }
+      airRelayIp = at; airRelayPort = p; airRelayPort47 = p47;
       logMsg("Found Astro Rig Monitor's relay for the ASIAIR at %s.", airRelayText().c_str());
-      return true;
+      got = true;
     }
   }
+  if (all && !n) logMsg("Astro Rig Monitor found, but not its address.");
+  if (all) mdns_query_results_free(all);
+  return got;
 #endif
   return false;
 }
@@ -152,6 +169,11 @@ void airCmdRoute(IPAddress* ip, uint16_t* port) {
   if (airViaRelay && (uint32_t)airRelayIp && airRelayPort47) { *ip = airRelayIp; *port = airRelayPort47; }
 }
 
+bool airMoveCut = false;         // the connection dropped during a timed move, and the fresh one stopped it early
+static bool airEnding = false;   // ending it on purpose
+static uint32_t airAwayAt = 0;   // since when the ASIAIR hasn't answered (0: it does)
+int airAwayS() { return airAwayAt ? (int)((millis() - airAwayAt) / 1000) : 0; }
+
 // Keeps the connection open; a fresh one first stops any move left running by a dropped one.
 static bool airConnect() {
   if (airC.connected()) return true;
@@ -161,6 +183,7 @@ static bool airConnect() {
     al.open = false;
     return false;
   }
+  if (airMoving && !airEnding) airMoveCut = true;
   airViaRelay = false;
   if (airRelayFind()) {
     if (runAside([] { return airC.connect(airRelayIp, airRelayPort, 2000) != 0; })) {
@@ -170,6 +193,7 @@ static bool airConnect() {
     }
     logMsg("Astro Rig Monitor's relay at %s didn't answer: connecting to the ASIAIR directly.", airRelayText().c_str());
     airRelayBad = true;
+    if (!airRelaySet[0]) { airRelayIp = IPAddress(); airRelayAt = millis() | 1; }  // looked for again in a minute, not 10: it may have another address
     airC.stop();
     airViaRelay = false;
   }
@@ -238,7 +262,10 @@ static uint32_t airUsedAt = 0;  // last request sent
 static bool airCall(const char* method, const char* params = nullptr, uint32_t timeoutMs = 3000) {
   airUsedAt = millis();
   if (stopAsked) { snprintf(al.err, sizeof(al.err), "%s: stopped", method); return false; }
-  return airConnect() && airSend(method, params, timeoutMs);
+  const bool ok = airConnect() && airSend(method, params, timeoutMs);
+  if (ok || strstr(al.err, "code")) airAwayAt = 0;  // a refusal is an answer
+  else if (!stopAsked && !airAwayAt) airAwayAt = millis() | 1;
+  return ok;
 }
 
 // The ASIAIR lets only two devices in, its own app included, and the app gets no priority (monitor chat, 9 Dec
@@ -467,7 +494,10 @@ bool airYield(const SunResult& s, bool now) {
 void airStopMove() {
   if (!airMoving) return;
   static uint8_t missed = 0;
-  if (airCall("scope_move", "[\"none\"]", 2000)) { airMoving = false; missed = 0; return; }
+  airEnding = true;
+  const bool ended = airCall("scope_move", "[\"none\"]", 2000);
+  airEnding = false;
+  if (ended) { airMoving = false; missed = 0; return; }
   // No answer: the mount may still be moving, so airService() sends it again until it answers.
   if (missed < 255) missed++;
   airMoveUntil = millis() + 100;
@@ -514,6 +544,7 @@ bool airMove(int dir, uint32_t ms) {
   const int sgn = ns ? airSgnN : airSgnE;
   const bool plus = (dir == 0 || dir == 2) == (sgn > 0);
   const char* name = ns ? (plus ? "[\"north\"]" : "[\"south\"]") : (plus ? "[\"east\"]" : "[\"west\"]");
+  airMoveCut = false;
   const uint32_t sent = millis();  // timed from the send: WiFi power saving can delay the reply, not the command
   if (!airCall("scope_move", name, 2000)) {
     airMoving = true;  // it may have heard, and only the answer was lost: end the move
@@ -537,25 +568,26 @@ void airService() {
 // The Moon add-on sets Lunar the same way (airTrackSet("Lunar")); the mode found before the first one set is kept.
 static char airPrevTrack[16] = "";
 static char airTrackName[12] = "";  // the mode the finder set ("" if none)
-void airTrackSet(const char* mode) {
-  if (!airTrackName[0]) {
-    airPrevTrack[0] = 0;
-    double idx;
-    if (airCall("scope_get_track_mode") && apNumber(alBuf, "index", &idx)) {  // {"list":["Sidereal","Solar",…],"index":n}
-      const char* p = apFind(alBuf, "list");
-      if (p && *p == '[') {
-        p++;
-        for (int i = 0; p && i <= (int)idx; i++) {
-          while (*p == ' ' || *p == ',') p++;
-          char nm[16];
-          if (!apStringAt(p, nm, sizeof(nm))) break;
-          if (i == (int)idx) { strlcpy(airPrevTrack, nm, sizeof(airPrevTrack)); break; }
-          p = strchr(p + 1, '"');
-          if (p) p++;
-        }
-      }
-    }
+// The mode the ASIAIR says it's in now, into out (16 bytes). False, and "", if it can't be read.
+static bool airTrackMode(char* out) {
+  out[0] = 0;
+  double idx;
+  if (!airCall("scope_get_track_mode") || !apNumber(alBuf, "index", &idx)) return false;  // {"list":["Sidereal","Solar",…],"index":n}
+  const char* p = apFind(alBuf, "list");
+  if (!p || *p != '[') return false;
+  p++;
+  for (int i = 0; p && i <= (int)idx; i++) {
+    while (*p == ' ' || *p == ',') p++;
+    char nm[16];
+    if (!apStringAt(p, nm, sizeof(nm))) return false;
+    if (i == (int)idx) { strlcpy(out, nm, sizeof(nm)); return true; }
+    p = strchr(p + 1, '"');
+    if (p) p++;
   }
+  return false;
+}
+void airTrackSet(const char* mode) {
+  if (!airTrackName[0]) airTrackMode(airPrevTrack);
   char p[32], low[12];
   snprintf(p, sizeof(p), "[\"%s\"]", mode);
   strlcpy(low, mode, sizeof(low));
@@ -574,7 +606,16 @@ void airTrackRestore() {
   const char* m = airPrevTrack[0] && strcasecmp(airPrevTrack, set) && strcasecmp(airPrevTrack, "Solar") ? airPrevTrack : "Sidereal";
   char p[32];
   snprintf(p, sizeof(p), "[\"%s\"]", m);
-  if (airCall("scope_set_track_mode", p)) logMsg("Mount tracking put back to %s.", m);
+  // Read back: on 26 Dec 2026 the ASIAIR was still on Lunar after a Stop it had said yes to.
+  char now[16];
+  bool ok = false;
+  for (int k = 0; k < 2; k++) {
+    ok = airCall("scope_set_track_mode", p);
+    if (!ok || !airTrackMode(now) || !strcasecmp(now, m)) break;
+    ok = false;
+    snprintf(al.err, sizeof(al.err), "it stayed on %s", now);
+  }
+  if (ok) logMsg("Mount tracking put back to %s.", m);
   else logMsg("Couldn't put the mount's tracking back to %s (%s): set it in the ASIAIR app before imaging.", m, al.err);
 }
 

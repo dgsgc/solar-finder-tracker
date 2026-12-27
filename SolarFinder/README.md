@@ -42,6 +42,7 @@ its page and keeps the details in its own flash.
 | `MountAir.ino`, `MountAirShoot.ino` | ASIAIR mode (port 4400), and taking a Preview from the finder with the user's own key |
 | `MountIndi.ino`, `IndiParse.h` | INDI mode (port 7624) |
 | `Improv.ino`, `ImprovPacket.h` | Wi-Fi setup over the USB lead (`tools/wifi_setup.py`) |
+| `Ble.ino` | The same over Bluetooth, for the phone app: only until the finder has joined a Wi-Fi network |
 | `QuickServer.h` | The web server, without its long waits on idle or slow phones |
 | `WebGuard.h` | Ignores commands sent by other websites |
 | `SkyBody.h`, `MoonPos.h`, `MoonLimb.*`, `PlanetPos.h`, `PointFind.*`, `NightBench.ino` and the star and planet tables | The Moon and planets. `NIGHT_TEST` 1 adds camera bench commands |

@@ -52,6 +52,20 @@ def scene(name):
         body = {"moon": "Moon", "moonhold": "Moon"}.get(name) or name[6:].capitalize(); hold = name == "moonhold"
         s.update(mode="centring" if hold else "finding", body=body, filtersOff=True, stateText="HOLDING (centred)" if hold else "SLEWING", holdS=20 if hold else -1)
         s["sun"].update(found=hold, x=160.2, y=119.9)
+    elif name in ("known", "knownoff"):  # joined, with a mount known from before: it answers after 2 s (known), or never does
+        s["pc"].update(ssid="HomeWiFi", sta="joined, 192.168.1.77", host="192.168.1.60", link="not connected")
+        dt = t - state.get("tested", 1e12)
+        if 0 <= dt < 2: s["busy"] = "pctest"
+        elif dt >= 2 and name == "known": s["pc"]["link"] = "connected to 192.168.1.60:4400 (device 0)"
+        elif dt >= 2: s["pc"]["err"] = "No answer from the ASIAIR at 192.168.1.60:4400"
+        s.update(targetSet=False); s["cal"]["valid"] = False
+    elif name == "away":  # the ASIAIR stopped answering for a moment
+        s.update(mode="centring", body="Jupiter", filtersOff=True, holdS=400, stateText="HOLDING (centred)")
+        s["watch"] = {"on": True, "set": 1, "r": 10.0, "lost": 0}; s["pc"].update(away=20)
+    elif name.startswith("watch"):  # a planet centred and watched: watchjupiter, watchhidden, watchback
+        s.update(mode="centring", body="Jupiter", filtersOff=True, holdS=400, stateText="CENTRING" if name == "watchback" else "HOLDING (centred)", errArcmin=9 if name == "watchback" else 1)
+        s["watch"] = {"on": True, "set": 1, "r": 10.0, "lost": 40 if name == "watchhidden" else 0}
+        s["sun"].update(found=name != "watchhidden", x=163.9 if name == "watchback" else 160.2, y=119.9, d=2); s["mc"].update(st="done", quiet=True)
     elif name in ("jupiterdone", "moonrefused", "filtersoff"):
         s.update(filtersOff=True, stopWhy={"jupiterdone": "Jupiter centred: start capturing. Tracking left at Sidereal.", "filtersoff": "",
                                            "moonrefused": "The Moon is too low (4°; 10° or more needed)."}[name])
@@ -222,6 +236,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(b"ok", "text/plain")
         if u.path == "/cmd":
             c = q.get("do", ""); cur = state["scene"]
+            if c == "pctest": state["tested"] = time.time()
             if q.get("filters") == "1": BASE["filtersOff"] = False; BASE["filtersOk"] = True
             if c == "start" and q.get("body"):
                 state["scene"] = "night:" + q["body"]

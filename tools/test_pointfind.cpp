@@ -1,5 +1,5 @@
 // Tests for the planet point finder (SolarFinder/PointFind.cpp) on made-up night frames, run on the Mac:
-//   c++ -std=c++17 -O2 -I ../SolarFinder test_pointfind.cpp ../SolarFinder/PointFind.cpp -o /tmp/test_pointfind && /tmp/test_pointfind
+//   c++ -std=c++17 -O2 -I ../SolarFinder test_pointfind.cpp ../SolarFinder/PointFind.cpp -lz -o /tmp/test_pointfind && /tmp/test_pointfind
 //
 // Frames 400 x 300: sky glow with a gradient (moonlight from one side), noise (sigma 2 levels), 25 stars of random
 // brightness, 15 hot pixels at full scale, points blurred by the lens (Gaussian, sigma 0.6-1.0 px, rendered at
@@ -9,6 +9,7 @@
 #include <math.h>
 #include <random>
 #include <vector>
+#include <zlib.h>
 #include "PointFind.h"
 
 static int fails = 0;
@@ -172,6 +173,22 @@ int main() {
     printf("      planet picked by star offsets: %d/%d with 12 stars known, %d/%d with only the bright one beside it\n", right, N,
            rightOne, N);
     check(right == N && rightOne == N, "pickByStars: the planet every time, a brighter star beside it or not");
+  }
+
+  // 6. A real frame: Jupiter on a black sky, 26 Dec 2026. Six pixels in ten are 0, which once overflowed the noise's
+  //    counter, and Jupiter was "lost". Made-up frames all have some glow, so they never showed it.
+  {
+    std::vector<uint8_t> f(800 * 600);
+    char head[16] = "";
+    gzFile z = gzopen("testdata/jupiter-black-sky.pgm.gz", "rb");
+    const bool read = z && gzread(z, head, 15) == 15 && !strncmp(head, "P5\n800 600\n255\n", 15) && gzread(z, f.data(), 480000) == 480000;
+    if (z) gzclose(z);
+    check(read, "the real frame is there (run this from tools/)");
+    if (read) {
+      const PointFindResult r = findPoint(f.data(), 800, 600, 400, 300, 400);
+      printf("      real frame: at %.1f, %.1f, noise %.2f, %d points\n", r.x, r.y, r.noise, r.nPoints);
+      check(r.found && hypot(r.x - 398, r.y - 298) < 1.5, "real black sky: Jupiter found");
+    }
   }
 
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

@@ -98,25 +98,9 @@ static void autoExposure(const SunResult& r) {
   }
 }
 
-// Focus aid: 99.5th percentile of a 4-pixel-span gradient. A sharp edge gives a high value,
-// a blurred glow a low one. Only meaningful compared with itself while turning the lens.
-// Sampled on a grid so a big frame costs about the same as a small one.
-int computeSharpness(const uint8_t* img, int w, int h) {
-  static uint32_t hist[511];
-  memset(hist, 0, sizeof(hist));
-  const int step = max(2, w / 160);
-  uint32_t n = 0;
-  for (int y = 2; y < h - 2; y += step) {
-    const uint8_t* r = img + y * w;
-    for (int x = 2; x < w - 2; x += step) {
-      const int g = abs(r[x + 2] - r[x - 2]) + abs(r[x + 2 * w] - r[x - 2 * w]);
-      hist[g]++;
-      n++;
-    }
-  }
-  uint32_t acc = 0, lim = n - n / 200;
-  for (int g = 0; g < 511; g++) { acc += hist[g]; if (acc >= lim) return g; }
-  return 510;
+// The Focus check's number (Sharpness.h): round the Sun or Moon when it's there, else the whole picture.
+static int computeSharpness(const uint8_t* img, int w, int h, const SunResult& r) {
+  return r.found && !r.covered && r.diamPx >= 6 ? sharpDisc(img, w, h, r.x, r.y, r.diamPx) : sharpFrame(img, w, h);
 }
 
 // ---------------- Start / stop ----------------
@@ -251,7 +235,7 @@ static void camTask(void*) {
     const int64_t t1 = esp_timer_get_time();
     const SunResult r = detectFrame(fb->buf, frameW, frameH);
     const int64_t t2 = esp_timer_get_time();
-    const int sharp = computeSharpness(fb->buf, frameW, frameH);
+    const int sharp = computeSharpness(fb->buf, frameW, frameH, r);
     avgMs(camGetMs, t1 - t0);
     avgMs(camDetMs, t2 - t1);
     avgMs(camSharpMs, esp_timer_get_time() - t2);
@@ -327,7 +311,7 @@ SunResult captureAndAnalyse(bool fresh) {
   heldFb = fb;
   frameSeq++;
   r = detectFrame(fb->buf, frameW, frameH);
-  lastSharpness = computeSharpness(fb->buf, frameW, frameH);
+  lastSharpness = computeSharpness(fb->buf, frameW, frameH, r);
   lastSun = r;
   autoExposure(r);
   return r;

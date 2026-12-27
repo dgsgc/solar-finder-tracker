@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Draws the finder's Home Screen icon (the page's own logo) and writes it to SolarFinder/IconPng.h. Needs Pillow.
     python3 tools/make_icon.py
+    python3 tools/make_icon.py --app FILE.png   the same at 1024 px, for the phone app
 """
 import io
 import math
 import pathlib
+import sys
 from PIL import Image, ImageDraw
 
-N, S = 180, 8                      # the size iPhones ask for; drawn 8 times larger and shrunk
+APP = sys.argv[2] if sys.argv[1:2] == ["--app"] else None
+N, S = (1024, 3) if APP else (180, 8)  # the size iPhones ask for; drawn 8 times larger and shrunk
 K = N * S * 0.70 / 32              # the logo's 32 units over 70% of the icon, clear of the rounded corners
 O = N * S * 0.15
 BG, FG = (15, 18, 22), (242, 128, 46)
@@ -42,7 +45,11 @@ for a in (112, 146, 180, 214, 248):
     c, q = math.cos(math.radians(a)), math.sin(math.radians(a))
     line([(16 + 8.3 * c, 16 + 8.3 * q), (16 + 9.6 * c, 16 + 9.6 * q)], 1.7)
 d.line([(O + 16 * K, O + (16 - R) * K), (O + 16 * K, O + (16 + R) * K)], fill=BG, width=round(.7 * K))
-im = im.resize((N, N), Image.LANCZOS).quantize(24)
+im = im.resize((N, N), Image.LANCZOS)
+if APP:
+    im.save(APP, "PNG", optimize=True)
+    sys.exit()
+im = im.quantize(24)
 b = io.BytesIO()
 im.save(b, "PNG", optimize=True)
 b = b.getvalue()
@@ -50,5 +57,5 @@ rows = "\n".join(" " + ",".join(map(str, b[i:i + 32])) + "," for i in range(0, l
 out = pathlib.Path(__file__).resolve().parent.parent / "SolarFinder" / "IconPng.h"
 out.write_text(f"// The Home Screen icon: made by tools/make_icon.py, not by hand.\n#pragma once\nstatic const uint8_t ICON_PNG[] PROGMEM = {{\n{rows}\n}};\n", "utf-8")
 print(f"icon {len(b)} bytes")
-if __import__("sys").argv[1:]:
-    pathlib.Path(__import__("sys").argv[1]).write_bytes(b)
+if sys.argv[1:]:
+    pathlib.Path(sys.argv[1]).write_bytes(b)
