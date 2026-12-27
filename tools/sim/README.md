@@ -46,12 +46,8 @@ The ST-4 scenarios went with the ST-4 code (25 Dec 2026); results below from bef
   - after the page's Turn it off now, it comes back once the network has been lost for 30 s (`ap-button-lost`), and not
     for a 10 s blip (`ap-blip`);
   - after Keep it on, it stays on (`ap-keep`).
-- **Start by itself after a restart** (added 8 Dec 2026):
-  - the finder unplugged mid-session, the Sun still in view: no GoTo, it carries on (`air-replug`);
-  - the mount woke "at home" after a power cut 20 min after following the Sun, Sun behind cloud: no GoTo, and the
-    page says why (`pc-power-cut`, `air-power-cut`);
-  - Find the Sun pressed after that overrides it (`pc-power-cut-override`);
-  - a note 40 min old (past the 30 min window): the usual GoTo (`pc-later`); Stop clears the note (`pc-stop-clears`).
+- **Unplugged mid-session, then Find** (`air-replug`): the Sun still in view: no GoTo, it carries on. (Start by itself and its
+  power-cut scenarios were removed with it, 27 Dec 2026.)
 
 ## Results, 18 Dec 2026: alt-az mounts, 89 of 89 pass (6 new)
 **The pretend alt-az mount** (`W.altaz`): the camera sits on the azimuth and altitude axes, so against RA and Dec the picture turns by the parallactic angle at where the mount points (worked out in `sim_main.cpp` on its own, not with the firmware's `SunPos.h`). The driver answers AlignmentMode 0 and has no side of pier; guide pulses and slews are in RA and Dec (the driver converts them); MoveAxis moves azimuth (axis 0) and altitude (axis 1).

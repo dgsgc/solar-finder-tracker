@@ -53,7 +53,12 @@ int main() {
   p.altDeg = 8;
   check(nightRefusal(SkyBody::MOON, p, true, why, sizeof why) && strstr(why, "too low"), "Moon 8 deg up: refused");
   p.altDeg = 40; p.sunSepDeg = 60; p.sunAltDeg = 10;
-  check(nightRefusal(SkyBody::MOON, p, true, why, sizeof why) == nullptr, "Moon by day, 60 deg from the Sun: allowed");
+  check(nightRefusal(SkyBody::MOON, p, true, why, sizeof why) && strstr(why, "Sun has set"), "Moon by day, 60 deg from the Sun: refused");
+  p.sunAltDeg = -0.5;
+  check(nightRefusal(SkyBody::MOON, p, true, why, sizeof why) != nullptr, "Moon, the Sun's top edge still up: refused");
+  p.sunAltDeg = -1;
+  check(nightRefusal(SkyBody::MOON, p, true, why, sizeof why) == nullptr, "Moon just after sunset: allowed");
+  p.sunAltDeg = 10;
   check(nightRefusal(SkyBody::JUPITER, p, true, why, sizeof why) && strstr(why, "Too light"), "Jupiter by day: refused");
   printf("      \"%s\"\n", why);
   p.sunAltDeg = -7;

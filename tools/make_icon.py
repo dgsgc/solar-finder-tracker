@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Draws the finder's Home Screen icon (the page's own logo) and writes it to SolarFinder/IconPng.h. Needs Pillow.
+    python3 tools/make_icon.py
+"""
+import io
+import math
+import pathlib
+from PIL import Image, ImageDraw
+
+N, S = 180, 8                      # the size iPhones ask for; drawn 8 times larger and shrunk
+K = N * S * 0.70 / 32              # the logo's 32 units over 70% of the icon, clear of the rounded corners
+O = N * S * 0.15
+BG, FG = (15, 18, 22), (242, 128, 46)
+im = Image.new("RGB", (N * S, N * S), BG)
+d = ImageDraw.Draw(im)
+
+
+def line(pts, w):
+    p = [(O + x * K, O + y * K) for x, y in pts]
+    r = w * K / 2
+    d.line(p, fill=FG, width=round(2 * r))
+    for x, y in p:
+        d.ellipse((x - r, y - r, x + r, y + r), fill=FG)
+
+
+def arc(cx, cy, r, a0, a1):
+    return [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(a0, a1 + 1, 3)]
+
+
+line([(3, 10)] + arc(5, 5, 2, 180, 270) + [(10, 3)], 2.6)
+line([(22, 3)] + arc(27, 5, 2, 270, 360) + [(29, 10)], 2.6)
+line([(29, 22)] + arc(27, 27, 2, 0, 90) + [(22, 29)], 2.6)
+line([(10, 29)] + arc(5, 27, 2, 90, 180) + [(3, 22)], 2.6)
+# Half Sun, half Moon: the Sun's side in the accent with rays, the Moon's in pale grey with craters
+R, MOON, CRATER = 6.2, (214, 219, 226), (168, 176, 187)
+box = [O + (16 - R) * K, O + (16 - R) * K, O + (16 + R) * K, O + (16 + R) * K]
+d.pieslice(box, 90, 270, fill=FG)
+d.pieslice(box, 270, 90, fill=MOON)
+for x, y, r in ((18.3, 13.6, 1.05), (19.6, 17.2, .75), (17.7, 19.2, .85)):
+    d.ellipse((O + (x - r) * K, O + (y - r) * K, O + (x + r) * K, O + (y + r) * K), fill=CRATER)
+for a in (112, 146, 180, 214, 248):
+    c, q = math.cos(math.radians(a)), math.sin(math.radians(a))
+    line([(16 + 8.3 * c, 16 + 8.3 * q), (16 + 9.6 * c, 16 + 9.6 * q)], 1.7)
+d.line([(O + 16 * K, O + (16 - R) * K), (O + 16 * K, O + (16 + R) * K)], fill=BG, width=round(.7 * K))
+im = im.resize((N, N), Image.LANCZOS).quantize(24)
+b = io.BytesIO()
+im.save(b, "PNG", optimize=True)
+b = b.getvalue()
+rows = "\n".join(" " + ",".join(map(str, b[i:i + 32])) + "," for i in range(0, len(b), 32))
+out = pathlib.Path(__file__).resolve().parent.parent / "SolarFinder" / "IconPng.h"
+out.write_text(f"// The Home Screen icon: made by tools/make_icon.py, not by hand.\n#pragma once\nstatic const uint8_t ICON_PNG[] PROGMEM = {{\n{rows}\n}};\n", "utf-8")
+print(f"icon {len(b)} bytes")
+if __import__("sys").argv[1:]:
+    pathlib.Path(__import__("sys").argv[1]).write_bytes(b)

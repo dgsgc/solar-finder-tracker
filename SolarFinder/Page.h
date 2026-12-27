@@ -1,5 +1,5 @@
 #pragma once
-// Web UI: SFT, Solar Finder & Tracker. Snapshot based: the page polls /status (JSON) and reloads /snap.jpg,
+// Web UI: SFT, Solar system Finder & Tracker. Snapshot based: the page polls /status (JSON) and reloads /snap.jpg,
 // so no request ever blocks the finder loop. The target's brackets are drawn in the browser.
 // Look: the astro tools' shared design (dgsgc.github.io/design/suite.css) with SFT's orange as the accent. Dark, or a
 // red night view (Settings), remembered on that phone.
@@ -12,8 +12,8 @@
 
 static constexpr char PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>SFT · Solar Finder &amp; Tracker</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%23f2802e' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5'/%3E%3Ccircle cx='16' cy='16' r='4.5'/%3E%3Cpath stroke-width='2' d='M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1'/%3E%3C/g%3E%3C/svg%3E">
+<title>SFT · Solar system Finder &amp; Tracker</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-title" content="SFT"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%23f2802e' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5'/%3E%3Cpath stroke-width='1.8' d='M12.9 23.7L12.4 24.9M9.1 20.6L8.0 21.4M7.7 16.0L6.4 16.0M9.1 11.4L8.0 10.6M12.9 8.3L12.4 7.1'/%3E%3Cpath fill='%23f2802e' stroke='none' d='M15.6 9.8a6.2 6.2 0 0 0 0 12.4z'/%3E%3Cpath fill='%23d6dbe2' stroke='none' d='M16.4 9.8a6.2 6.2 0 0 1 0 12.4z'/%3E%3C/g%3E%3C/svg%3E">
 <script>var T0='dark';try{T0=localStorage.getItem('sfTheme')=='night'?'night':'dark'}catch(e){}document.documentElement.dataset.theme=T0</script>
 <style>
 :root{color-scheme:dark;--bg:#0f1216;--panel:#171b21;--panel-2:#1d2229;--field:#12161b;--line:#2a3038;--text:#e6e9ee;--text-2:#a9b2bf;--muted:#8a94a3;
@@ -102,8 +102,8 @@ header h1{font-size:18px;font-weight:650}
 .pad button{background:var(--panel);border:1px solid var(--line);border-radius:12px;display:grid;place-items:center}
 .pad button:active{background:var(--sel)}.pad svg{width:24px;height:24px}
 .pad .n{grid-area:1/2}.pad .w{grid-area:2/1}.pad .e{grid-area:2/3}.pad .s{grid-area:3/2}.pad .c{grid-area:2/2;font-size:14px;font-weight:600;color:var(--text-2)}
+.pct{margin:26px 0;text-align:center}.pct b{display:block;font-size:52px;font-weight:600;line-height:1.1;margin-bottom:14px;font-variant-numeric:tabular-nums}
 .note{font-size:14px;color:var(--muted);text-align:center}
-.auto{display:flex;align-items:center;gap:12px;padding:6px 2px;cursor:pointer}.auto>div{flex:1}.auto b{font-weight:600}.auto small{display:block;color:var(--muted);font-size:14px}
 .body,.side{display:flex;flex-direction:column;flex:1}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 /* the real page */
@@ -130,20 +130,30 @@ select{color:var(--text)}
 #runbar span{flex:1}#runbar button{min-height:46px;padding:0 24px;border:2px solid var(--alert);color:var(--alert);border-radius:10px;font-weight:650}
 .big{font-size:52px;font-weight:750;text-align:center;font-variant-numeric:tabular-nums;margin-top:10px}
 #v-frame .actions{grid-auto-flow:column;grid-auto-columns:1fr}#v-frame .btn{min-height:54px}
-@media (max-height:760px) and (max-width:899px){#v-frame .view{aspect-ratio:5/2}#v-frame #cv{object-fit:cover}#v-frame .pad{grid-template-rows:repeat(3,44px);margin:10px 0 0}#v-frame .seg{margin:8px 0}#v-frame .actions{padding-top:8px}#v-frame~#runbar{margin-top:10px}}
-@media (min-width:900px){#app.wide{max-width:1060px}
- #app.wide .body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(320px,.9fr);gap:0 40px;margin-top:6px;align-items:start}#app.wide .side{height:100%}#app.wide .status{padding-top:4px}#app.wide .steps{margin-bottom:16px}}
+@media (max-height:760px) and (max-width:899px){#v-frame .view,#v-done .view{aspect-ratio:5/2}#v-frame #cv,#v-done #cv{object-fit:cover}#v-done .lead-in{margin-top:12px!important}#v-done~#runbar{margin-top:10px}#v-frame .pad{grid-template-rows:repeat(3,44px);margin:10px 0 0}#v-frame .seg{margin:8px 0}#v-frame .actions{padding-top:8px}#v-frame~#runbar{margin-top:10px}}
+/* A computer or a tablet on its side: the picture as big as the window's height allows, the words and buttons together beside it */
+@media (min-width:900px){#app.wide{max-width:max(860px,min(1640px,calc((100dvh - 100px)*4/3 + 464px)));padding-left:32px;padding-right:32px}
+ #app.wide:has(#runbar:not([hidden])){max-width:max(860px,min(1640px,calc((100dvh - 190px)*4/3 + 464px)))}
+ #app.wide .body{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:0 48px;margin-top:6px;align-items:center}#app.wide .actions{margin-top:0;padding-top:28px}#app.wide .status{padding-top:0}#app.wide .steps{margin-bottom:16px}
+ #app.wide .status p{font-size:17px}#app.wide .view .inset{width:22%;min-width:112px}#app.wide .view .inset canvas{height:auto;aspect-ratio:3/2}
+ #app.wide .view:not(.cam) #subw{width:20%;min-width:112px}#app.wide .side .lead-in p{margin-bottom:0}
+ /* settings: the groups in two columns */
+ #app.cols{max-width:1080px;padding-left:32px;padding-right:32px}#app.cols section{display:block;columns:2;column-gap:32px}#app.cols header{column-span:all;margin-bottom:10px}
+ #app.cols section>div{break-inside:avoid;padding-bottom:22px}#app.cols .cap{margin-top:0}#app.cols header+div>.rows:first-child{margin-top:28px}#app.cols.log section{columns:1}#app.log #log{max-height:calc(100dvh - 210px);padding:12px 14px}
+ /* setting up, and questions: one thing in the middle of the window */
+ #app.card{max-width:704px;padding-left:32px;padding-right:32px}#app.card section{flex:none;margin:auto 0;padding-bottom:4vh}#app.card .lead-in h2{font-size:36px}#app.card .lead-in p{font-size:18px;max-width:none}
+ #app.card .actions{padding-top:22px}#app.card .pick{padding:24px 22px}#app.card .check{padding:20px}#app.card .safe{font-size:17px}}
 </style></head><body><div id="app">
 <div class="msg bad" id="lost" role="status" hidden></div><div class="msg" id="tap" role="status" hidden></div><div class="msg bad" id="hot" hidden></div>
 <div class="msg" id="apnote" hidden><b>The finder is on <span class="apnet"></span>.</b> Put your phone back on <span class="apnet"></span>, then open <b>http://sft.local</b> (or <b>http://<span id="apip"></span></b>). Its own SolarFinder WiFi turns off in <b id="apcd">30</b> s.<br><button class="mini" onclick="apOffBtn()">Turn it off now</button><button class="mini" onclick="apKeepBtn()">Keep it on</button></div>
-<section id="v-safety" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><circle cx="16" cy="16" r="4.5"/><path stroke-width="2" d="M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1"/></g></svg>SFT</div></header><div class="lead-in" style="margin-top:14px"><h2>Solar safety</h2>
+<section id="v-safety" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><path stroke-width="1.8" d="M12.9 23.7L12.4 24.9M9.1 20.6L8.0 21.4M7.7 16.0L6.4 16.0M9.1 11.4L8.0 10.6M12.9 8.3L12.4 7.1M16.8 10.7a5.4 5.4 0 0 1 0 10.6z"/><path fill="currentColor" stroke="none" d="M15.2 9.85a6.2 6.2 0 0 0 0 12.3z"/></g></svg>SFT</div></header><div class="lead-in" style="margin-top:14px"><h2>Solar safety</h2>
 <p><b>Never look at the Sun</b> with your eyes, or through any telescope, finder, binoculars or camera viewfinder, without a proper solar filter. <b>Even a moment can blind you permanently.</b></p></div>
 <ul class="safe"><li>Use only <b>certified solar filters</b> (ISO 12312-2 for viewing, or a full-aperture solar film or glass filter made for your scope). Never use the screw-in eyepiece "sun filters" sold with some scopes: they can crack.</li>
 <li>Fit the filters on your main scope <b>and</b> on this finder <b>before</b> pointing at the Sun. Check them for scratches or pinholes every time.</li>
 <li>Cap or filter any other finder on the scope.</li>
 <li>The mount moves by itself. Keep clear, and never leave it pointing at the Sun with children or others nearby unsupervised.</li></ul>
 <div class="actions"><button class="btn main" onclick="safeOk()">I understand</button><p class="note">Shown each time the finder is switched on.</p></div></section>
-<section id="v-use" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><circle cx="16" cy="16" r="4.5"/><path stroke-width="2" d="M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1"/></g></svg>SFT</div></header><div class="lead-in" style="margin-top:34px"><h2>Let’s set up your Solar Finder</h2><p>It takes about five minutes, and you only do it once. How do you look at the Sun?</p></div>
+<section id="v-use" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><path stroke-width="1.8" d="M12.9 23.7L12.4 24.9M9.1 20.6L8.0 21.4M7.7 16.0L6.4 16.0M9.1 11.4L8.0 10.6M12.9 8.3L12.4 7.1M16.8 10.7a5.4 5.4 0 0 1 0 10.6z"/><path fill="currentColor" stroke="none" d="M15.2 9.85a6.2 6.2 0 0 0 0 12.3z"/></g></svg>SFT</div></header><div class="lead-in" style="margin-top:34px"><h2>Let’s set up your finder</h2><p>It takes about five minutes, and you only do it once. How do you use your scope?</p></div>
 <button class="pick" onclick="useSet(0)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div><b>With a camera</b><small>ASIAIR, a PC or another controller</small></div></button>
 <button class="pick" onclick="useSet(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><div><b>With an eyepiece</b><small>You centre it by eye the first time</small></div></button></section>
 <section id="v-wifi" hidden><header><button class="icon back" onclick="setupBack()" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div class="steps" role="img" aria-label="Step 1 of 5"><i class=on></i><i></i><i></i><i></i><i></i></div><div class="lead-in"><h2>Which WiFi is your mount on?</h2><p>At home, your home WiFi. In the field, the hotspot of your ASIAIR or rig.</p></div><div id="wlist"></div>
@@ -152,41 +162,40 @@ select{color:var(--text)}
 <form onsubmit="savePass(event)" id="pform" style="display:flex;flex-direction:column;flex:1"><label class="field">Password<input type="password" id="wpass" maxlength="64" autocomplete="off"></label>
 <div class="actions"><button class="btn main">Join</button></div></form></section>
 <section id="v-found" hidden><header><button class="icon back" onclick="setupBack()" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div class="steps" role="img" aria-label="Step 2 of 5"><i class=on></i><i class=on></i><i></i><i></i><i></i></div><div class="lead-in"><h2 id="mth"></h2><p id="mtp"></p></div><div class="rows" id="mtok"><div class="row"><div><b id="mtn"></b><small id="mta"></small></div><span style="color:var(--ok);width:24px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.3l2.8 2.8L16.3 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div></div><div id="mlist"></div>
-<div class="actions"><button class="btn main" id="mtgo" onclick="mtGo()"></button><button class="btn quiet" onclick="go('wifi')">Change WiFi</button><button class="btn quiet" onclick="go('mount')">Set it by hand</button></div></section>
+<div class="actions"><button class="btn main" id="mtgo" onclick="mtGo()"></button><button class="btn quiet" id="mtwifi" onclick="go('wifi')">Change WiFi</button><button class="btn quiet" id="mthand" onclick="go('mount')">Set it by hand</button></div></section>
 <section id="v-filters" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1></h1></header><div id="fsteps"><div class="steps" role="img" aria-label="Step 3 of 5"><i class=on></i><i class=on></i><i class=on></i><i></i><i></i></div></div><div class="lead-in"><h2>Fit both solar filters</h2><p>The next step turns your scope to the Sun.</p></div>
 <label class="check"><input type="checkbox" id="f1" onchange="fchk()"><div><b>Film in the finder’s cap</b><small>No pinholes, scratches or loose edges</small></div></label>
 <label class="check"><input type="checkbox" id="f2" onchange="fchk()"><div><b>Solar filter on the main scope</b><small>Over the front, and secure</small></div></label>
-<div class="actions"><button class="btn main" id="fgo" onclick="filtersOk()" disabled>Both are fitted</button><p class="note">Asked once a day.</p></div></section>
-<section id="v-night" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1></h1></header><div class="lead-in"><h2>Take both solar filters off</h2><p>The mount turns to <span id="ntgt"></span> next. Keep the scope away from the Sun until both filters are back on.</p></div>
-<label class="check"><input type="checkbox" id="n1" onchange="nchk()"><div><b>Clear cap on the finder</b><small>In place of the solar film cap</small></div></label>
+<div class="actions"><button class="btn main" id="fgo" onclick="filtersOk()" disabled>Both are fitted</button><p class="note">Asked each time the finder is switched on.</p></div></section>
+<section id="v-night" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1></h1></header><div id="nsteps"><div class="steps" role="img" aria-label="Step 3 of 5"><i class=on></i><i class=on></i><i class=on></i><i></i><i></i></div></div><div class="lead-in"><h2>Take both solar filters off</h2><p>The mount turns to <span id="ntgt"></span> next. Keep the scope away from the Sun until both filters are back on.</p></div>
+<label class="check"><input type="checkbox" id="n1" onchange="nchk()"><div><b>Black Moon cap on the finder</b><small>In place of the solar film cap</small></div></label>
 <label class="check"><input type="checkbox" id="n2" onchange="nchk()"><div><b>Solar filter off the main scope</b><small>Put it somewhere safe for the day</small></div></label>
-<div class="actions"><button class="btn main" id="ngo" onclick="nightOk()" disabled>Both are off</button><p class="note">It won’t go within 20° of the Sun.</p></div></section>
-<section id="v-home" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><circle cx="16" cy="16" r="4.5"/><path stroke-width="2" d="M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1"/></g></svg>SFT</div><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div id="hsteps" hidden><div class="steps" role="img" aria-label="Step 5 of 5"><i class=on></i><i class=on></i><i class=on></i><i class=on></i><i class=on></i></div></div><div class="seg" id="bodyseg" role="group" aria-label="What to find" hidden><button onclick="pickBody('Sun')">Sun</button><button onclick="pickBody('Moon')">Moon</button><button onclick="pickBody('Planets')">Planets</button></div><div class="body"><div class="vslot"><div class="view" id="vw"><canvas id="cv" width="960" height="720" role="img" aria-label="Finder view"></canvas>
+<div class="actions"><button class="btn main" id="ngo" onclick="nightOk()" disabled>Both are off</button><p class="note">Only after the Sun has set.</p></div></section>
+<section id="v-home" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><path stroke-width="1.8" d="M12.9 23.7L12.4 24.9M9.1 20.6L8.0 21.4M7.7 16.0L6.4 16.0M9.1 11.4L8.0 10.6M12.9 8.3L12.4 7.1M16.8 10.7a5.4 5.4 0 0 1 0 10.6z"/><path fill="currentColor" stroke="none" d="M15.2 9.85a6.2 6.2 0 0 0 0 12.3z"/></g></svg>SFT</div><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div id="hsteps" hidden><div class="steps" role="img" aria-label="Step 5 of 5"><i class=on></i><i class=on></i><i class=on></i><i class=on></i><i class=on></i></div></div><div class="seg" id="bodyseg" role="group" aria-label="What to find" hidden><button onclick="pickBody('Sun')">Sun</button><button onclick="pickBody('Moon')">Moon</button><button onclick="pickBody('Planets')">Planets</button></div><div class="body"><div class="vslot"><div class="view" id="vw"><canvas id="cv" width="960" height="720" role="img" aria-label="Finder view"></canvas>
 <div id="subw" hidden><canvas id="mcsub" width="640" height="480"></canvas><span>Main camera</span></div><span class="tag" id="vtag">Finder</span><button class="zoom" id="zoomb" onclick="zoom=zoom==1?4:1;draw()"></button></div></div>
 <div class="side"><div class="status" id="stat" aria-live="polite"><h2 id="word">Connecting</h2><p id="next">Looking for the finder.</p><div class="track" id="track" hidden><i id="bar"></i></div></div><ul class="done" id="clist" hidden></ul>
 <ol class="todo" id="mcdo" hidden><li><span id="mcdo1">Take a</span> <b>Preview</b> in the ASIAIR app</li><li>Press <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4H6.5a2.5 2.5 0 0 0-2.5 2.5v11a2.5 2.5 0 0 0 2.5 2.5h11a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 17.5 4h-2M12 2.5v11.5M8 10.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> <b>Save</b></li></ol>
-<div class="actions"><div class="seg" id="planetseg" role="group" aria-label="Which planet" hidden><button onclick="pickPlanet('Venus')">Venus</button><button onclick="pickPlanet('Mars')">Mars</button><button onclick="pickPlanet('Jupiter')">Jupiter</button><button onclick="pickPlanet('Saturn')">Saturn</button></div><label class="auto" id="autohint" hidden><div><b>Start by itself</b><small id="autosub"></small></div><input class="sw autosw" type="checkbox" onchange="autoSw(this)"></label>
+<div class="actions"><div class="seg" id="planetseg" role="group" aria-label="Which planet" hidden><button onclick="pickPlanet('Venus')">Venus</button><button onclick="pickPlanet('Mars')">Mars</button><button onclick="pickPlanet('Jupiter')">Jupiter</button><button onclick="pickPlanet('Saturn')">Saturn</button></div>
 <div class="two" id="mcask" hidden><button class="btn main" onclick="cmd('mcyes')">Yes</button><button class="btn" style="min-height:58px" onclick="cmd('mcno')">No</button></div>
 <div class="two" id="mcoffer" hidden><button class="btn main" onclick="cmd('mccentre')">Centre it</button><button class="btn" style="min-height:58px" onclick="cmd('mcnothanks')">No thanks</button></div>
 <button class="btn" id="mcgo" onclick="cmd('mcstart')" hidden>Check again</button><button class="btn quiet" id="mcstop" onclick="cmd('mccancel')" hidden>Skip this check</button>
 <button class="btn" id="frbtn" onclick="go('frame')" hidden>Move the Sun in the picture</button><button class="btn main" id="main" onclick="mainBtn()" hidden></button></div></div></div></section>
-<section id="v-done" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><circle cx="16" cy="16" r="4.5"/><path stroke-width="2" d="M16 7.5v1.5M16 23v1.5M7.5 16h1.5M23 16h1.5M10 10l1 1M21 21l1 1M22 10l-1 1M11 21l-1 1"/></g></svg>SFT</div><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div class="steps" role="img" aria-label="Step 5 of 5"><i class=on></i><i class=on></i><i class=on></i><i class=on></i><i class=on></i></div><div class="lead-in"><h2>All set</h2><p id="dnp"></p></div><div class="vslot"></div>
-<div class="actions"><label class="auto" id="dauto"><div><b>Start by itself next time</b><small>Fit the filters first, then switch on the power</small></div><input class="sw autosw" type="checkbox" onchange="autoSw(this)"></label><button class="btn main" onclick="setupSeen=0;render()">Finish</button></div></section>
-<section id="v-auto" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Start by itself</h1></header><div class="lead-in" style="margin-top:14px"><h2>The mount will move with nobody pressing anything</h2><p>With this on, the finder finds the Sun by itself.</p></div>
-<ul class="safe"><li><b class="autowhen"></b>, and only when the Sun is at least 5° up.</li><li>Once each time the mount connects. Stop works as usual, and Stop while it waits skips it until the finder is next switched on.</li>
-<li>Before you power up: <b>solar filters on both scopes</b>, nothing in the mount’s way, cables free.</li></ul>
-<div class="actions"><button class="btn main" onclick="autoSet(1);go('')">I understand: turn it on</button><button class="btn quiet" onclick="go('')">Cancel</button></div></section>
+<section id="v-done" hidden><header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10V5a2 2 0 0 1 2-2h5M22 3h5a2 2 0 0 1 2 2v5M29 22v5a2 2 0 0 1-2 2h-5M10 29H5a2 2 0 0 1-2-2v-5"/><path stroke-width="1.8" d="M12.9 23.7L12.4 24.9M9.1 20.6L8.0 21.4M7.7 16.0L6.4 16.0M9.1 11.4L8.0 10.6M12.9 8.3L12.4 7.1M16.8 10.7a5.4 5.4 0 0 1 0 10.6z"/><path fill="currentColor" stroke="none" d="M15.2 9.85a6.2 6.2 0 0 0 0 12.3z"/></g></svg>SFT</div><button class="icon" onclick="go('settings')" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4zM9 14.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header><div class="steps" role="img" aria-label="Step 5 of 5"><i class=on></i><i class=on></i><i class=on></i><i class=on></i><i class=on></i></div><div class="body"><div class="vslot"></div><div class="side"><div class="lead-in" style="margin-top:18px"><h2>All set</h2><p id="dnp"></p></div>
+<div class="actions"><button class="btn main" onclick="setupDone()">Finish</button></div></div></div></section>
+<section id="v-icon" hidden><header><button class="icon back" onclick="iconDone()" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Home Screen</h1></header><div class="lead-in" style="margin-top:14px"><h2>Save it to your Home Screen</h2><p>Then you open the finder with one tap, and never type its address again.</p></div>
+<ol class="todo" id="icios" hidden><li>Tap <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9.5H6v11h12v-11h-2M12 14.5V3M8.5 6.5L12 3l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> <b>Share</b>. Can’t see it? Tap <b>•••</b> first.</li><li>Choose <b>Add to Home Screen</b>. You may need to scroll down or tap <b>View More</b>.</li><li>Tap <b>Add</b>.</li></ol>
+<ol class="todo" id="icand" hidden><li>Tap <b>⋮</b> at the top of your browser</li><li>Choose <b>Add to Home screen</b></li><li>Tap <b>Add</b> or <b>Create shortcut</b></li></ol>
+<p class="note" id="icip" hidden>First open <a href="http://sft.local/#icon" style="color:var(--accent)">http://sft.local</a>, so the icon still works if the finder’s number changes.</p>
+<div class="actions"><button class="btn main" onclick="iconDone()">Done</button></div></section>
 <section id="v-frame" hidden><header><button class="icon back" id="frback" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1 id="frh"></h1></header><div class="body"><div class="vslot"></div><div class="side"><div class="pad"><button class="n" onclick="frame(0)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="w" onclick="frame(2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="e" onclick="frame(3)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="s" onclick="frame(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div><div class="seg" id="frseg" role="group" aria-label="Step"><button aria-pressed="false" onclick="frStep(1,this)">Small</button><button aria-pressed="true" onclick="frStep(3,this)">Medium</button><button aria-pressed="false" onclick="frStep(10,this)">Large</button></div>
 <p class="note" id="frmsg"></p><div class="actions"><button class="btn main" id="frsave" onclick="cmd('framesave').then(()=>go(''))"></button><button class="btn quiet" id="frundo" onclick="cmd('mccancel').then(()=>go(''))">Undo</button></div></div></div></section>
-<section id="v-settings" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Settings</h1></header><div><div class="rows"><label class="row" id="autorow"><div><b>Start by itself</b><small>Finds the Sun as soon as the mount connects</small></div><input class="sw autosw" type="checkbox" onchange="autoSw(this)"></label>
-<label class="row"><div><b>Night view</b><small>Red, to protect your night vision</small></div><input class="sw" type="checkbox" id="night" onchange="setTheme(this.checked?'night':'dark')"></label>
+<section id="v-settings" hidden><header><button class="icon back" onclick="go('')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Settings</h1></header><div><div class="rows"><label class="row"><div><b>Night view</b><small>Red, to protect your night vision</small></div><input class="sw" type="checkbox" id="night" onchange="setTheme(this.checked?'night':'dark')"></label>
 </div></div>
 <div><h2 class="cap">Your equipment</h2><div class="rows"><button class="row" onclick="go('mount')"><div><b>Mount and WiFi</b></div><span class=val id=mountsum></span><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <button class="row" id="camnav" onclick="go('camera')"><div><b>Main camera</b></div><span class=val id=camsum></span><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-<button class="row" id="sndnav" onclick="go('sound')"><div><b>Sound and screen</b></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <label class="row"><div><b>Using the scope with</b></div><select id="usesel" data-k="use"><option value="0">A camera</option><option value="1">An eyepiece</option></select></label>
 </div></div>
-<div><h2 class="cap">Help</h2><div class="rows"><button class="row" onclick="go('advanced')"><div><b>Advanced</b><small>Calibration, exposure, log and updates</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<div><h2 class="cap">Help</h2><div class="rows"><button class="row" id="iconrow" onclick="go('icon')" hidden><div><b>Save to your Home Screen</b><small>Open the finder with one tap</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="row" onclick="go('advanced')"><div><b>Advanced</b><small>Calibration, exposure, log and updates</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <button class="row" id="redo" onclick="redo()"><div><b>Set up again</b><small>After changing your scope, mount or WiFi</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
 </section>
 <section id="v-mount" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Mount and WiFi</h1></header><div><div class="rows"><label class="row"><div><b>Moves the mount with</b></div><select data-k="drive" data-pc="drive" id="drivesel"></select></label>
@@ -215,11 +224,6 @@ select{color:var(--text)}
 <input type="file" id="keyf" hidden onchange="airKeyUp(this)"><div id="exprow"><h2 class="cap">Sun exposure</h2><div class="rows"><div class="row"><div><b><span id="expv"></span></b><small>Learned from your last good Preview. Used when the ASIAIR app is set over 1 s</small></div><button class="mini" onclick="cmd('forgetexp')">Forget</button></div>
 </div></div>
 </section>
-<section id="v-sound" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Sound</h1></header><div id="voicerow"><div class="rows"><label class="row"><div><b>Voice</b><small>Says what the finder is doing</small></div><input class="sw" type="checkbox" data-k=voice ></label>
-<label class="row"><div><b>Volume</b></div><input type="range" min="0" max="30" data-k="voicevol" style="width:150px;accent-color:var(--accent)"></label>
-<div class="row"><div><b>Try the voice</b></div><button class="mini" onclick="cmd('say&amp;n=18')">Play</button></div>
-</div></div>
-</section>
 <section id="v-advanced" hidden><header><button class="icon back" onclick="go('settings')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Advanced</h1></header><div><h2 class="cap">Calibration</h2><div class="rows"><div class="row"><div><b>Calibrate</b><small>After changing the mount or its guide speed</small></div><button class="mini" id="calbtn" onclick="cmd('calibrate');go('')">Start</button></div>
 <button class="row" id="nudgenav" onclick="go('nudge')"><div><b>Nudge the mount</b><small>Move it by hand while stopped</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <button class="row" onclick="go('focus')"><div><b>Focus check</b><small>If the finder’s lens has been knocked</small></div><svg viewBox="0 0 24 24" class=chev aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -240,8 +244,8 @@ select{color:var(--text)}
 <div class="row" id="temprow"><div><b>Temperature</b></div><span class="val" id="tempv"></span></div>
 </div></div>
 <input type="file" id="fwfile" accept=".bin" hidden onchange="upd()"><p class="note" id="updmsg"></p></section>
-<section id="v-nudge" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Nudge the mount</h1></header><div class="vslot"></div><div class="pad"><button class="n" onclick="nudge(0)"><b>N</b></button><button class="w" onclick="nudge(2)"><b>E</b></button><button class="e" onclick="nudge(3)"><b>W</b></button><button class="s" onclick="nudge(1)"><b>S</b></button></div><div class="seg" role="group" aria-label="Step"><button aria-pressed="false" onclick="nStep(1,this)">1′</button><button aria-pressed="true" onclick="nStep(5,this)">5′</button><button aria-pressed="false" onclick="nStep(20,this)">20′</button><button aria-pressed="false" onclick="nStep(60,this)">60′</button></div><p class="note" id="nmsg"></p></section>
-<section id="v-focus" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Focus check</h1></header><div class="vslot"></div><div class="big" id="sharp">–</div><p class="note">Turn the lens slowly for the highest number. Best so far: <span id="sharpmax">0</span></p><div class="track"><i id="sharpbar"></i></div><div class="actions"><button class="btn" onclick="smax=0">Start again</button></div></section>
+<section id="v-nudge" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Nudge the mount</h1></header><div class="body"><div class="vslot"></div><div class="side"><div class="pad"><button class="n" onclick="nudge(0)"><b>N</b></button><button class="w" onclick="nudge(2)"><b>E</b></button><button class="e" onclick="nudge(3)"><b>W</b></button><button class="s" onclick="nudge(1)"><b>S</b></button></div><div class="seg" role="group" aria-label="Step"><button aria-pressed="false" onclick="nStep(1,this)">1′</button><button aria-pressed="true" onclick="nStep(5,this)">5′</button><button aria-pressed="false" onclick="nStep(20,this)">20′</button><button aria-pressed="false" onclick="nStep(60,this)">60′</button></div><p class="note" id="nmsg"></p></div></div></section>
+<section id="v-focus" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Focus check</h1></header><div class="body"><div class="vslot"></div><div class="side"><div class="big" id="sharp">–</div><p class="note">Turn the lens slowly for the highest number. Best so far: <span id="sharpmax">0</span></p><div class="track"><i id="sharpbar"></i></div><div class="actions"><button class="btn" onclick="smax=0">Start again</button></div></div></div></section>
 <section id="v-log" hidden><header><button class="icon back" onclick="go('advanced')" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Log</h1></header><div id="log">–</div><div id="info"></div></section>
 <div id="runbar" hidden><span id="runt"></span><button onclick="cmd('stop')">Stop</button></div>
 </div>
@@ -252,8 +256,14 @@ const $=id=>document.getElementById(id),app=$('app'),hide=(id,h)=>{$(id).hidden=
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // ---- Screens. Settings and the like are in the address (#mount), so the phone's Back button works; the rest follow the finder ----
 function go(n){if(n=='wifi'){wifiChange=1;wifiPick='';wifiScanned=0;n='';}if(('#'+n)==(location.hash||'#'))return fromHash();location.hash=n;}
-function fromHash(){nav=location.hash.slice(1);if(nav&&!$('v-'+nav)||nav=='night'&&bodySel=='Sun')nav='';if(nav=='night'){$('n1').checked=$('n2').checked=false;nchk();}if(nav=='filters'){$('f1').checked=$('f2').checked=false;fchk();}scrollTo(0,0);if(st)render();}
+function fromHash(){nav=location.hash.slice(1);if(nav&&!$('v-'+nav)||nav=='night'&&bodySel=='Sun')nav='';if(nav=='icon')history.replaceState(null,'',location.pathname);  // the phone saves the address it's on: the icon must open the finder, not this
+ if(nav=='night'){$('n1').checked=$('n2').checked=false;nchk();}if(nav=='filters'){$('f1').checked=$('f2').checked=false;fchk();}scrollTo(0,0);if(st)render();}
 addEventListener('hashchange',fromHash);
+// The Home Screen icon: offered once on a phone, after the first-time setup; always in Settings there. Not in the icon's own window.
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1,canIcon=(IOS||/Android/.test(navigator.userAgent))&&!navigator.standalone&&!matchMedia('(display-mode:standalone)').matches,byName=/\.local$/.test(location.hostname);
+hide('iconrow',!canIcon);hide('icios',!IOS);hide('icand',IOS);hide('icip',byName);
+function iconDone(){try{localStorage.setItem('sfIcon',1)}catch(e){}go('');}
+function setupDone(){setupSeen=0;let k=0;try{k=localStorage.getItem('sfIcon')}catch(e){k=1}if(canIcon&&byName&&!k)go('icon');else render();}
 function setTheme(t){theme=t;document.documentElement.dataset.theme=t;try{localStorage.setItem('sfTheme',t);}catch(e){}draw();subSeen=-1;}
 // ---- Live view: the finder's picture, zoomed round the target, with the target's corner brackets ----
 const seg=(o,id)=>o.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b==o));
@@ -265,8 +275,9 @@ function draw(){const c=$('cv'),x=c.getContext('2d'),W=c.width,H=c.height,s=st;
  const k=W/vw;x.fillStyle='#000';x.fillRect(0,0,W,H);
  if(img)x.drawImage(img,vx*img.naturalWidth/fw,vy*img.naturalHeight/fh,vw*img.naturalWidth/fw,vh*img.naturalHeight/fh,0,0,W,H);
  T('zoomb',zoom>1?'Whole view':'Zoom in');if(!s)return;
- const ok=s.sun.found&&s.targetSet&&holding(s);
- brackets(x,(s.target.x+.5-vx)*k,(s.target.y+.5-vy)*k,Math.max(26,Math.max(6,s.expDiam/2)*k*1.45),ok?'#4fb06d':s.targetSet||run(s)?'#f2802e':'#8a94a3');}
+ const ok=s.sun.found&&s.targetSet&&(holding(s)||night(s)&&!run(s)&&s.sun.d<4&&Math.hypot(s.sun.x-s.target.x,s.sun.y-s.target.y)<4);
+ brackets(x,(s.target.x+.5-vx)*k,(s.target.y+.5-vy)*k,Math.max(26,Math.max(6,s.expDiam/2)*k*1.45),ok?'#4fb06d':s.targetSet||run(s)?'#f2802e':'#8a94a3');
+ if(night(s)&&s.sun.found&&s.sun.d<4){x.strokeStyle='#e8eaed';x.lineWidth=2;x.beginPath();x.arc((s.sun.x+.5-vx)*k,(s.sun.y+.5-vy)*k,11,0,7);x.stroke();}}
 let imgT=0;
 // A weak WiFi link carries little, and several phones may have the page open (24 Dec 2026: requests piled up until most of
 // them were lost). So: one status and one picture at a time, a pause as long as the last answer took, and nothing at all while the
@@ -290,8 +301,17 @@ function drawSub(mc){fetch('/mainsub',{cache:'no-store'}).then(r=>r.ok?r.arrayBu
 // ---- What the finder is doing: a headline, a sentence, a colour and how far along ----
 const linkOk=s=>s.pc.link.startsWith('connected'),run=s=>s.mode!='idle'&&s.mode!='error',joined=s=>s.pc.sta.startsWith('joined');
 // Mount route needs attention: a connection attempt failed (the finder connects on Find or Test)
-const mountBad=s=>s.pc.drive>=1&&!linkOk(s)&&!!s.pc.err&&!run(s);
-const holding=s=>s.mode=='centring'&&s.stateText.startsWith('HOLDING');
+const mountBad=s=>s.pc.drive>=1&&!linkOk(s)&&(!!s.pc.err||Date.now()-askAt<9000)&&!run(s);
+// The ASIAIR answered, so it isn't out of reach: what it needs, in plain words. null: it really didn't answer (or it's another kind of mount)
+function reached(s){const e=s.pc.err||(!linkOk(s)&&Date.now()-askAt<9000?askErr:'');if(s.pc.drive!=2||!e)return null;  // while it asks again, the words stay
+ if(/mount is not connected|code 315/i.test(e))return['Connect your mount','The finder has found your ASIAIR. Now open the ASIAIR app and connect the mount to it. This page carries on by itself.',1];
+ if(/site is 0, 0/.test(e))return['Open the ASIAIR app','The finder has found your ASIAIR, but it doesn’t know where you are yet. Opening the app sets that. This page carries on by itself.',1];
+ if(/too many devices/.test(e))return['Your ASIAIR is busy','It has too many devices connected. Close it on any other phone, tablet or computer, then try again.'];
+ let m=/^The ASIAIR is (.+?): /.exec(e);if(m)return['Your ASIAIR is busy','It’s '+m[1].toLowerCase()+'. Stop that in the ASIAIR app, then try again.'];
+ m=/code \d+ ?(.*)$/.exec(e);if(m)return['Your ASIAIR has a problem','It says: “'+(m[1]||e)+'”. Check the ASIAIR app, then try again.'];return null;}
+let askAt=0,askErr='';
+// Still holding while it makes a small correction (27 Dec 2026: the words flicked to "Lining up" every few seconds)
+const holding=s=>s.mode=='centring'&&(s.stateText.startsWith('HOLDING')||s.stateText=='CENTRING'&&s.holdS>=0&&s.sun.found&&s.errArcmin<3);
 // The main camera check needs the screen (not the quiet one after a Find)
 const mcBusy=s=>!!s.mc&&!s.mc.quiet&&(s.mc.st=='sub'||s.mc.st=='hold');
 const mname=s=>s.pc.drive==2?'ASIAIR':s.pc.drive==3?'INDI rig':s.pc.drive==1?'PC':'mount';
@@ -313,17 +333,20 @@ async function nightOk(){if(bodySel=='Sun')return go('');nightReady=1;try{localS
 function findNight(){if(bodySel=='Sun')return;cmd('start&body='+(bodySel=='Planets'?planet:'moon').toLowerCase());}
 let clearWhy='';
 // The Sun's words, for what is being looked for; and what differs at night
-function summary(){const s=st;if(!night(s))return sunSummary();
+function summary(){const s=st;if(stopping&&(run(s)||s.busy||!stopped))return['Stopping','Hold on a moment.',''];if(!night(s))return sunSummary();
  const T1=tgt(),T0=T1[0].toUpperCase()+T1.slice(1),pl=!T1.startsWith('the '),q=x=>typeof x=='string'?x.replace(/[Tt]he Sun/g,m=>m[0]=='T'?T0:T1):x;
  if(run(s)||starting||!s.camOk||s.mode=='error'||s.capturing||s.pc.relocating||mountBad(s)){
-  if(holding(s)&&!(s.holdS>=60))return['Holding the Moon','Centred. Start imaging.','ok'];
+  const m=s.mc||{};if(pl&&m.quiet&&(m.st=='sub'||m.st=='hold'))return[m.move?'Centring '+T1:'Checking '+T1,m.move?'Moving it to the middle of your main camera (move '+m.move+').':'The finder is taking Previews and finding '+T1+' in your main camera.','',90];
+  if(pl&&holding(s)&&!mcBusy(s)&&m.st!='frame')return['Found '+T1,'Checking it in your main camera next.','',30];
+  if(holding(s)&&!mcBusy(s)&&!(s.mc&&(s.mc.warn||s.mc.st=='sub'||s.mc.st=='hold'||s.mc.st=='fail'))&&!(s.holdS>=60))return['Holding the Moon',s.mc&&s.mc.st=='done'?'Centred in your main camera. Start imaging.':'Centred. Start imaging.','ok'];
   if(s.mode=='finding'&&!(s.pc.search>0))return['Finding '+T1,'The mount is moving, then the finder sets its exposure. Keep cables clear.','',30];
   return sunSummary().map(q);}
  const w=s.stopWhy&&s.stopWhy!=clearWhy?s.stopWhy:'';
- if(/ centred: /.test(w))return[w.split(' centred: ')[0]+' is centred','Start capturing. The mount keeps tracking the stars.','ok'];
+ const nc=/ centred: .*?capturing\. (.+) Tracking left/.exec(w);if(nc){const N=w.split(' centred: ')[0];if(s.targetSet&&/^\S+ is in your main camera’?'?s picture\.$/.test(nc[1]))return[N+' is in your picture','Start capturing. The mount keeps tracking the stars.','ok'];return/not in the middle/.test(nc[1])?[N+' isn’t centred yet','Your main camera can see it, but it’s off to one side. Press Find '+N+' to try again.','warn']:[N+' is in the finder’s middle',nc[1],'warn'];}
+ if(/ centred: /.test(w))return[w.split(' centred: ')[0]+' is centred',(s.visual?'Enjoy the view.':'Start capturing.')+' The mount keeps tracking the stars.','ok'];
  if(w)return['Stopped',w.replace(/[.:]? Stopped\.?$/,'.'),'bad'];
  if(stopped)return['Stopped','The mount is still tracking. Put both solar filters back on before you use it on the Sun.',''];
- return['Ready for '+T1,pl?'The finder puts it in your main camera, then stops.':'The finder centres the Moon and holds it.',''];}
+ return['Ready for '+T1,!s.targetSet?'Press Find. The first time, it also learns how your mount moves.':pl?'The finder puts it in your main camera, then stops.':'The finder centres the Moon and holds it.',''];}
 function sunSummary(){const s=st,mc=s.mc||{},r=run(s),nm=mname(s);
  if(!s.camOk)return['No finder camera','Check its ribbon cable is pushed fully in and the latch is closed, then try again.','bad'];
  if(s.exp=='nofilter'&&!night(s))return['Check the solar film','The picture is far too bright. Point the scope away from the Sun, then check the film in the finder’s cap.','bad'];
@@ -345,7 +368,7 @@ function sunSummary(){const s=st,mc=s.mc||{},r=run(s),nm=mname(s);
   return['Lining up','Bringing the Sun to the middle.','',70];}
  if(s.mode=='error')return['Something went wrong',s.hint||'The log says more, under Settings, Advanced.','bad'];
  if(s.pc.relocating)return['Looking for your ASIAIR','It isn’t at its usual address, so the finder is searching this WiFi'+(s.pc.relocPct>0?': '+s.pc.relocPct+'%':'')+'.','warn',Math.max(3,s.pc.relocPct||0)];
- if(s.autoWait)return['Waiting to start',s.autoNote||'It finds the Sun once the mount is connected and the Sun is up.',''];
+ if(mountBad(s)){const q=reached(s);if(q)return[q[0],q[1],'warn'];}
  if(mountBad(s))return['Can’t reach your '+nm,s.pc.err+(/[.?!]$/.test(s.pc.err)?'':'.')+' Check it’s switched on and on the same WiFi.','bad'];
  if(s.filtersOff)return['Fit both solar filters','They came off for the Moon or a planet. Put both back on, then press Find.','warn'];
  // It stopped by itself: say why, until the next Find
@@ -353,7 +376,7 @@ function sunSummary(){const s=st,mc=s.mc||{},r=run(s),nm=mname(s);
  if(!s.targetSet&&mc.st=='fail')return['Camera check stopped',mc.msg,'bad'];
  if(stopped&&s.targetSet)return['Stopped','The mount is still tracking. Send it home, and keep the filters on until the scope points away from the Sun.',''];
  const see=s.sun.found&&!s.sun.partial?'The finder can see the Sun. ':'';
- return['Ready',see+(s.targetSet?'Press Find and it does the rest.':'Press Find. The first time, it also learns how your mount moves.'),''];}
+ return['Ready',see+(s.targetSet?'Press Find and it does the rest.':s.nightTest?'Choose whichever is up: the Sun, the Moon or a bright planet. The first time, it also learns how your mount moves.':'Press Find. The first time, it also learns how your mount moves.'),''];}
 function beep(){navigator.vibrate&&navigator.vibrate([200,100,200]);if(!actx||document.hidden)return;
  try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.value=.2;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.4);}catch(e){}}
 document.addEventListener('click',()=>{if(!actx)try{actx=new(window.AudioContext||window.webkitAudioContext)();}catch(e){}},{once:true});
@@ -364,28 +387,28 @@ function screen(){const s=st,mc=s.mc||{};
  if(nav&&nav!='home'&&V.includes(nav)&&!(nav=='night'&&(bodySel=='Sun'||run(s))))return nav;
  if(mc.hand)return'frame';
  if(wifiPick)return'pass';if(wifiChange)return'wifi';
- if(!s.targetSet&&!run(s)&&s.camOk&&!starting&&!s.capturing&&!s.autoWait){
+ if(!s.targetSet&&!run(s)&&s.camOk&&!starting&&!s.capturing){
   if(!linkOk(s))return s.pc.ssid?'found':'wifi';
   if(!mountOk)return'found';}
- if(setupSeen&&!night(s)&&s.targetSet&&holding(s)&&!mcBusy(s)&&!mc.offer)return'done';
+ if(setupSeen&&s.targetSet&&(holding(s)&&!mcBusy(s)&&!mc.offer&&!(night(s)&&mc.quiet&&(mc.st=='sub'||mc.st=='hold'))||night(s)&&!run(s)&&/ centred: /.test(s.stopWhy||'')&&s.stopWhy!=clearWhy))return'done';
  return'home';}
-const V=['filters','night','auto','frame','settings','mount','camera','sound','advanced','nudge','focus','log'];
+const V=['icon','filters','night','frame','settings','mount','camera','advanced','nudge','focus','log'];
 const TICK=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.3l2.8 2.8L16.3 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,NOW=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v4l2.5 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,RING=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 let shown='';
 function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.mc||{},lk=linkOk(s),vis=!!s.visual,hold=holding(s);
  if(s.safety===false&&safeLocal){if(Date.now()-safeAt>20000)safeLocal=0;  // the finder restarted since: ask again
   else if(Date.now()-safeSent>3000){safeSent=Date.now();cmd('safetyok');}}  // the finder missed it: send again
- if(!s.targetSet)setupSeen=1;if(r)stopped=0;
+ if(!s.targetSet)setupSeen=1;if(r&&!stopping)stopped=0;
  const sc=screen();
- if(sc!=shown){shown=sc;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!='v-'+sc);app.className=sc=='home'||sc=='frame'?'wide':'';
+ if(sc!=shown){shown=sc;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!='v-'+sc);app.className=/^(home|frame|done|nudge|focus)$/.test(sc)?'wide':/^(settings|mount|camera|advanced)$/.test(sc)?'cols':sc=='log'?'cols log':'card';
   const sl=$('v-'+sc).querySelector('.vslot');if(sl)sl.append($('vw'));scrollTo(0,0);if(sc=='pass')$('wpass').focus();}
  const [w,n,c,p]=summary();T('word',w);T('next',n);$('stat').className='status '+(c||'');hide('track',p==null);if(p!=null)$('bar').style.width=p+'%';
  const cue=hold?'hold':'';if(cue&&cue!=prevWord)beep();prevWord=cue;
- hide('runbar',!(r||s.autoWait)||sc=='home');T('runt',w);
+ hide('runbar',!r||sc=='home');T('runt',w);
  // Setup: which of the five steps, and what's done so far while it finds the Sun
  const inSet=!s.targetSet,stp=!r?3:mcBusy(s)||mc.offer||hold?5:4;hide('hsteps',!inSet);[...$('hsteps').querySelectorAll('i')].forEach((e,i)=>e.className=i<stp?'on':'');
  const cl=inSet&&r&&!hold&&!mcBusy(s);hide('clist',!cl);
- if(cl){const at=s.mode=='finding'||s.mode=='waiting'?0:s.mode=='calibrating'?1:2,h=['Turn the mount to the Sun','Learn how your mount moves','Centre it in the finder'].map((t,i)=>`<li class="${i<at?'y':i==at?'n':''}">${i<at?TICK:i==at?NOW:RING}${t}</li>`).join('');if($('clist').dataset.h!=at){$('clist').dataset.h=at;$('clist').innerHTML=h;}}
+ if(cl){const at=s.mode=='finding'||s.mode=='waiting'?0:s.mode=='calibrating'?1:2,h=['Turn the mount to '+(night(s)?tgt():'the Sun'),'Learn how your mount moves','Centre it in the finder'].map((t,i)=>`<li class="${i<at?'y':i==at?'n':''}">${i<at?TICK:i==at?NOW:RING}${t}</li>`).join('');if($('clist').dataset.h!=at){$('clist').dataset.h=at;$('clist').innerHTML=h;}}
  // The picture: the finder's, or the main camera's large while it's being checked and small once it's centred
  const sub=air&&!vis&&!night(s)&&mc.subs>0&&(mcBusy(s)||mc.quiet||mc.offer||mc.st=='done'||mc.st=='fail')&&(r||mc.st=='fail'),big=sub&&sc=='home'&&(mcBusy(s)||!!mc.offer||(mc.quiet&&!hold)||mc.st=='fail');
  $('vw').className='view'+(big?' cam':'')+(s.exp=='nofilter'&&!night(s)?' flood':'');hide('subw',!(sub&&(big||(hold&&(sc=='home'||sc=='done')))));T('vtag',big?'Main camera':'Finder');
@@ -393,45 +416,42 @@ function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.
  // The buttons
  const mA=(t,k,a)=>{const m=$('main');T('main',t);m.className='btn '+k;m.dataset.act=a;m.hidden=false;m.disabled=!a;};
  if(s.capturing)mA('Cancel','stop','stop');else if(!s.camOk)mA('Try again','main','retrycam');
- else if(r||s.autoWait||starting)mA('Stop','stop','stop');  // waiting to start by itself: Stop skips it
+ else if(r||starting)mA('Stop','stop','stop');
  else if(s.exp=='nofilter'&&!night(s))mA('Check the film first','main','');else if(s.pc.relocating)mA('Searching…','main','');
  else if(mountBad(s))mA('Try again','main','pctest');else mA(night(s)?'Find '+tgt():'Find the Sun','main','start');
  const idle=!r&&!starting&&!s.capturing;
  if(r&&s.body)bodySel=s.body=='Sun'||s.body=='Moon'?s.body:(planet=s.body,'Planets');
- const nt=night(s),canN=!!s.nightTest&&s.targetSet;if(!canN&&!r)bodySel='Sun';hide('bodyseg',!canN||!idle);hide('planetseg',!canN||!idle||bodySel!='Planets');T('ntgt',tgt());
+ const nt=night(s),canN=!!s.nightTest;if(!canN&&!r)bodySel='Sun';hide('bodyseg',!canN||!idle);hide('planetseg',!canN||!idle||bodySel!='Planets');T('ntgt',tgt());
  [...$('bodyseg').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent==bodySel));[...$('planetseg').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent==planet));
- hide('mcask',!(r&&mc.ask&&(!mc.auto||!!mc.err)));hide('mcdo',!(r&&mc.ask&&mc.auto&&!mc.err&&!mc.shoot));T('mcdo1',mc.step||mc.move?'Take a new':'Take a');
- hide('mcoffer',!(mc.offer&&r));hide('mcstop',!(r&&mcBusy(s)));hide('mcgo',!(mc.st=='fail'&&hold));T('mcstop',s.targetSet?'Skip this check':'Cancel this check');
+ hide('mcask',!(r&&mc.ask&&(!mc.auto||!!mc.err)));hide('mcdo',!(r&&mc.ask&&mc.auto&&!mc.err&&!mc.shoot&&!mc.quiet));T('mcdo1',mc.step||mc.move?'Take a new':'Take a');
+ hide('mcoffer',!(mc.offer&&r));hide('mcstop',!(r&&mcBusy(s)));hide('mcgo',!(mc.st=='fail'&&hold&&(!nt||!s.targetSet)));T('mcstop',s.targetSet?'Skip this check':'Cancel this check');
  hide('frbtn',nt||!(hold&&s.targetSet&&!mcBusy(s)&&!mc.offer&&!(mc.quiet&&(mc.st=='sub'||mc.st=='hold'))));T('frbtn',mc.st=='frame'?'Finish moving the Sun':vis?'Point the scope a little off':'Move the Sun in the picture');
  // Live view: zoom in by itself while centring once the Sun is near the target, back out when it stops (a tap still changes it)
  const off=s.sun.found?Math.max(Math.abs(s.sun.x-s.target.x)/(s.w/8),Math.abs(s.sun.y-s.target.y)/(s.h/8)):9,az=s.mode=='centring'&&off<(autoZ?.9:.6);if(az!==autoZ){autoZ=az;zoom=az?4:1;}
- // Start by itself: only once set up, on the wireless routes
- const canAuto=s.targetSet;hide('autorow',!canAuto);hide('dauto',!canAuto);hide('autohint',nt||!canAuto||!idle||!!c||s.autoWait);
- document.querySelectorAll('.autosw').forEach(e=>e.checked=!!s.autoStart);T('autosub',s.autoStart?'On: next time the mount connects':'Finds the Sun as soon as the mount connects');
- document.querySelectorAll('.autowhen').forEach(e=>e.textContent=air?'As soon as the ASIAIR app connects the mount':indi?'As soon as the INDI rig answers':'As soon as ASCOM Remote on the PC answers');
- T('dnp',vis?'The Sun is centred in your eyepiece and the finder is holding it.':'The Sun is centred in your main camera and the finder is holding it.');
+ T('dnp',nt?tgt()[0].toUpperCase()+tgt().slice(1)+' is '+(vis?'centred in your eyepiece':'in your main camera')+'. The Sun, Moon and planets all use this setup from now on. Put both solar filters back on before you use the Sun.':vis?'The Sun is centred in your eyepiece and the finder is holding it.':'The Sun is centred in your main camera and the finder is holding it.');
  // Setup: WiFi and mount
  if(sc=='wifi'&&!wifiScanned)wifiScan();if(sc=='pass')T('pname',wifiPick);
- if(sc=='found'){const j=joined(s),jn=!j&&Date.now()-savedAt<30000;hide('mtok',!lk);hide('mlist',lk);
-  T('mth',lk?'Found your '+mname(s):!j?(jn?'Joining '+s.pc.ssid:'Can’t join '+s.pc.ssid):scanning?'Looking for your mount':several?'Which mount is yours?':s.pc.err?'Can’t reach your '+mname(s):'Looking for your mount');
-  T('mtp',lk?'It’s connected and your mount is answering.':!j?(jn?'This takes a few seconds.':'Check the password, and that the finder is in range.'):several&&!scanning?'The finder found more than one on '+s.pc.ssid+'.':s.pc.err&&!scanning?s.pc.err:'On '+s.pc.ssid+'. Make sure it’s switched on.');
+ if(sc=='found'){const rc=!lk&&joined(s)&&!scanning&&!several?reached(s):null;const j=joined(s),jn=!j&&Date.now()-savedAt<30000;hide('mtok',!lk);hide('mlist',lk||!!rc);if(!lk&&j&&!rc&&autoFind!==s.pc.ssid){autoFind=s.pc.ssid;mountScan();}
+  const okNow=lk||!!rc||scanning||jn;hide('mtwifi',okNow||!j);hide('mthand',okNow);  // only when something's wrong: they're under Settings too
+ 
+  T('mth',rc?rc[0]:lk?'Found your '+mname(s):!j?(jn?'Joining '+s.pc.ssid:'Can’t join '+s.pc.ssid):scanning?'Looking for your mount':several?'Which mount is yours?':s.pc.err?'Can’t reach your '+mname(s):'Can’t find your mount');
+  T('mtp',rc?rc[1]:lk?'It’s connected and your mount is answering.':!j?(jn?'This takes a few seconds.':'Check the password, and that the finder is in range.'):scanning?'Checking your WiFi for the mount. This takes about 30 seconds.':several?'The finder found more than one on '+s.pc.ssid+'.':s.pc.err?s.pc.err:'Is your ASIAIR, rig or PC switched on, and on '+s.pc.ssid+'?');
   T('mtn',mname(s));T('mta',s.pc.link.replace('connected to ','').replace(/ \(device.*/,''));
-  T('mtgo',lk?'Use this mount':j?'Look again':'Choose the WiFi again');$('mtgo').hidden=!lk&&(jn||scanning);$('mtgo').className='btn '+(several&&!lk?'quiet':'main');
-  if(!lk&&j&&autoFind!==s.pc.ssid){autoFind=s.pc.ssid;mountScan();}}
- hide('fsteps',!inSet);
+  T('mtgo',lk?'Use this mount':rc?'Try again':j?'Look again':'Choose the WiFi again');$('mtgo').hidden=!lk&&(jn||scanning);$('mtgo').className='btn '+(several&&!lk?'quiet':'main');}
+ const wq=mountBad(s)&&!scanning&&!starting&&!s.busy&&reached(s);if(wq&&wq[2]&&s.pc.err&&(sc=='found'||sc=='home')&&!document.hidden&&Date.now()-askAt>8000){askAt=Date.now();askErr=s.pc.err;send1('pctest',15000);}
+ hide('fsteps',!inSet);hide('nsteps',!inSet);
  // SolarFinder off: with the phone on SolarFinder and the finder on the second network with the mount linked, count
  // down 30 s and turn it off, so the phone goes back to its usual WiFi (Keep it on: until power-up)
  const ap=!!s.pc.viaAp&&s.pc.apOn&&!s.pc.apStay&&lk&&!!s.pc.ip&&!apKept;hide('apnote',!ap);
  if(ap){if(!apCd0)apCd0=Date.now();const left=Math.max(0,30-Math.floor((Date.now()-apCd0)/1000));T('apcd',''+left);document.querySelectorAll('.apnet').forEach(e=>e.textContent=s.pc.ssid);T('apip',s.pc.ip);if(!left)apOffBtn();}else apCd0=0;
  // Moving the Sun in the picture (or centring it in the eyepiece by eye)
  const fr=mc.st=='frame',pic=!!mc.pic&&!vis;T('frh',mc.hand?'Centre it in the eyepiece':vis?'Point the scope':'Move the Sun');hide('frback',mc.hand);
- T('frmsg',mc.hand?(mc.msg||'Use the arrows until the Sun is in the middle.'):!r?'Press Find the Sun first: the mount follows each press.':fr?mc.msg:pic?'The arrows move the Sun in your camera’s picture.':'The arrows point the scope north, south, east and west.');
+ T('frmsg',mc.hand?(mc.msg||'Use the arrows until '+tgt()+' is in the middle.'):!r?'Press Find the Sun first: the mount follows each press.':fr?mc.msg:pic?'The arrows move the Sun in your camera’s picture.':'The arrows point the scope north, south, east and west.');
  ['Up','Left','Right','Down'].forEach((t,i)=>{const b=$('v-frame').querySelectorAll('.pad button')[i];b.disabled=!r||!s.targetSet&&!mc.hand;b.setAttribute('aria-label',pic?t:['North','East','West','South'][i]);const k=pic?'a':'l';if(b.dataset.k!=k){b.dataset.k=k;if(!b.dataset.a)b.dataset.a=b.innerHTML;b.innerHTML=pic?b.dataset.a:'<b>'+'NEWS'[i]+'</b>';}});
  T('frsave',mc.hand?'Done: it’s centred':'Keep it here');$('frsave').disabled=!fr&&!mc.hand;hide('frundo',!fr||mc.hand);
  // Settings
  $('night').checked=theme=='night';T('mountsum',(air?'ASIAIR':indi?'INDI':'PC')+(mountBad(s)?', not connected':''));T('camsum',mc.after==1?'Centres itself':'');T('camh',vis?'Eyepiece':'Main camera');
  $('camnav').querySelector('b').textContent=vis?'Eyepiece check':'Main camera';$('redo').disabled=!s.targetSet||s.capturing;
- hide('sndnav',!(s.voice&&s.voice.hw));
  const ds=$('drivesel');if(!ds.dataset.built){ds.dataset.built=1;ds.innerHTML='<option value="2">ASIAIR</option><option value="1">PC (ASCOM)</option><option value="3">INDI</option>';}
  
  T('link',s.pc.err?s.pc.err:lk?'Connected, '+s.pc.link.replace('connected to ','').replace(/ \(device.*/,''):'Connects when you press Find the Sun');
@@ -443,7 +463,7 @@ function render(){const s=st,air=s.pc.drive==2,indi=s.pc.drive==3,r=run(s),mc=s.
  $('mcagain').disabled=nt||!hold||mcBusy(s);$('tgtbtn').disabled=s.body!='Sun'||s.capturing||!s.targetSet||!s.camOk;$('calbtn').disabled=r||s.capturing||!s.camOk;
  hide('keyrow',!air||vis);T('keyst',keyBusy?'Reading the file…':s.airKey?'Key loaded':'No key yet');$('keybtn').disabled=!!keyBusy;hide('keyrm',!s.airKey);hide('exprow',!(air&&s.airKey&&s.sunExpUs));T('expv',s.sunExpUs?(s.sunExpUs>=1e5?(s.sunExpUs/1e6).toFixed(2)+' s':+(s.sunExpUs/1e3).toPrecision(3)+' ms'):'');
  if(s.frameSizes&&$('frsel').options.length!==s.frameSizes.length)$('frsel').innerHTML=s.frameSizes.map((n,i)=>'<option value="'+i+'">'+n.replace('x',' × ')+'</option>').join('');
- const ex={frame:s.frameSize,use:s.visual?1:0,voice:s.voice&&s.voice.on?1:0,voicevol:s.voice?s.voice.vol:22,relay:s.relay||''};
+ const ex={frame:s.frameSize,use:s.visual?1:0,relay:s.relay||''};
  document.querySelectorAll('[data-k]:not([data-pc])').forEach(e=>{if(e===document.activeElement&&e.type!='checkbox'||e.dataset.busy)return;const k=e.dataset.k,v=k in s.cfg?s.cfg[k]:ex[k];if(e.type=='checkbox')e.checked=!!v;else if(v!==undefined)e.value=v;});
  const am=px=>(px*s.arcsecPerPx/60).toFixed(1)+'′ on the sky';T('dzeq',am(s.cfg.deadzone));
  ['aec','gain'].forEach(k=>document.querySelector('[data-k='+k+']').disabled=!!s.cfg.autoexp);
@@ -465,7 +485,7 @@ async function poll1(){const a=new AbortController(),tm=setTimeout(()=>a.abort()
  catch(e){if(Date.now()-lastOk>2500){T('lost',apGone?'SolarFinder WiFi is off. Put your phone on '+apGone[0]+', then open http://sft.local (or http://'+apGone[1]+').':'No answer from the finder. Check it’s switched on and your phone is on the same WiFi.');hide('lost',0);document.body.classList.add('lost');if(!st)hide('v-home',0);}return;}finally{clearTimeout(tm);}
  try{render();}catch(e){console.error(e);}}
 // Once confirmed here it stays hidden, even if a status read already on its way still says not confirmed
-let useLocal=0,askAgain=0,safeLocal=0,safeSent=0,safeAt=0,stopped=0;
+let useLocal=0,askAgain=0,safeLocal=0,safeSent=0,safeAt=0,stopped=0,stopping=0;
 function useSet(v){useLocal=1;askAgain=0;setField('use',v);}
 function safeOk(){safeLocal=1;safeAt=safeSent=Date.now();st.safety=true;cmd('safetyok');}
 // Every tap shows something at once, and says so if it never reached the finder. Connecting to the mount can take the
@@ -480,9 +500,11 @@ async function send1(c,ms){const a=new AbortController(),t=setTimeout(()=>a.abor
 let startAbort=0;
 async function cmd(c){
  const link=c.startsWith('start')||c=='pctest';
- if(c=='stop'){starting=0;++startAbort;tapMsg('Stopping…');
-  for(let i=0;i<20;i++){if(await send1('stop',4000)){tapMsg('');stopped=1;return poll();}tapMsg('Stopping: no answer from the finder yet, sending it again. If the mount is moving, stop it in its own app.');await wait(300);}
-  tapMsg('The finder did not answer Stop. Stop the mount in its own app, or switch it off.');return;}
+ if(c=='stop'){if(stopping){send1('stop',4000);return;}starting=0;const me=++startAbort;tapMsg('');stopping=1;if(st)render();  // one word, in the same place, until it has stopped
+  for(let i=0;i<20;i++){if(await send1('stop',4000)){tapMsg('');stopped=1;const t0=Date.now();
+    do{await poll();if(st&&!run(st)&&!st.busy)break;await wait(250);}while(me==startAbort&&Date.now()-t0<20000);
+    stopping=0;if(st)render();return;}tapMsg('Stopping: no answer from the finder yet, sending it again. If the mount is moving, stop it in its own app.');await wait(300);}
+  stopping=0;if(st)render();tapMsg('The finder did not answer Stop. Stop the mount in its own app, or switch it off.');return;}
  const my=link?++startAbort:0;
  if(link){stopped=0;clearWhy='';if(c!='pctest')starting=1;else tapMsg('Testing the mount…');if(st)render();}
  const ok=await send1(c,link?45000:15000);
@@ -513,8 +535,6 @@ async function airKeyUp(f){const x=f.files&&f.files[0];f.value='';if(!x||keyBusy
  try{k=x.size<=4000?(PEMRE.exec(await x.text())||[''])[0]:await apkKey(x);}catch(e){}
  keyBusy=0;render();
  if(k)return airKeySend(k+'\n');alert("No ASIAIR key in that file. Choose ZWO's ASIAIR app for Android (the .apk from their website, not Google Play), or your key file (.pem).");}
-function autoSet(on){cmd('autostart&on='+on);}
-function autoSw(e){if(e.checked){if(!st.autoStart){e.checked=false;go('auto');}}else if(st.autoStart)autoSet(0);}
 const frStep=(v,b)=>{frS=v;seg(b);},nStep=(v,b)=>{nS=v;seg(b);};
 function frame(d){cmd('frame&dir='+d+'&arcmin='+frS);}
 function nudge(d){cmd('nudge&dir='+d+'&arcmin='+nS);}
@@ -524,17 +544,19 @@ function fchk(){$('fgo').disabled=!($('f1').checked&&$('f2').checked);}
 function filtersOk(){try{localStorage.setItem('sfFilter',today())}catch(e){}go('');cmd('start&filters=1');}
 function mainBtn(){const a=$('main').dataset.act;if(!st||!a)return;
  if(a=='start'&&night(st)){if(!nightReady||!st.filtersOff)return go('night');return findNight();}
- if(a=='start'){if(st.filtersOff)return go('filters');let k='';try{k=localStorage.getItem('sfFilter')}catch(e){}if(k!==today())return go('filters');}
+ if(a=='start'){if(st.filtersOff||!st.filtersOk)return go('filters');let k='';try{k=localStorage.getItem('sfFilter')}catch(e){}if(k!==today())return go('filters');}
  cmd(a);}
 function setupBack(){if(wifiPick)wifiPick='';else if(wifiChange)wifiChange=0;else if(shown=='found'){wifiChange=1;wifiScanned=0;}else askAgain=1;render();}
 function redo(){if(!confirm('Clear the saved target and do the first-time setup again?'))return;mountOk=0;setupSeen=1;go('');cmd('resettarget');}
-function mtGo(){if(linkOk(st)){mountOk=1;render();}else if(joined(st))mountScan();else go('wifi');}
+function mtGo(){if(linkOk(st)){mountOk=1;render();}else if(joined(st)){if(reached(st))cmd('pctest');else mountScan();}else go('wifi');}
 // ---- Pick a WiFi network, find the mount (Scan.ino) ----
 let scanning=0,several=0;
 async function scanRun(what,box,b,show){box.hidden=false;if(b)b.disabled=true;
- const msg=(t,bad)=>box.innerHTML='<p class="note" style="text-align:left;margin:12px 4px'+(bad?';color:var(--alert)':'')+'">'+t+'</p>';msg('Looking…');
+ const msg=(t,bad)=>box.innerHTML='<p class="note" style="text-align:left;margin:12px 4px'+(bad?';color:var(--alert)':'')+'">'+t+'</p>';
+ const pct=p=>{if(!box.querySelector('.pct'))box.innerHTML='<div class="pct"><b></b><div class="track"><i></i></div></div>';box.querySelector('b').textContent=p+'%';box.querySelector('i').style.width=p+'%';};
+ if(what=='mounts')pct(0);else msg('Looking…');
  try{let r=await(await post('/scan?what='+what+'&start=1',{method:'POST'})).json();
-  for(let i=0;i<60&&r.busy;i++){await wait(800);r=await(await post('/scan?what='+what,{cache:'no-store'})).json();if(r.busy&&r.pct!=null)msg('Looking on '+esc(r.net)+': '+r.pct+'%');}
+  for(let i=0;i<60&&r.busy;i++){await wait(800);r=await(await post('/scan?what='+what,{cache:'no-store'})).json();if(r.busy&&r.pct!=null)pct(r.pct);}
   if(r.err)msg(esc(r.err),1);else show(box,r,msg);}
  catch(e){msg('No answer from the finder. Try again.',1);}if(b)b.disabled=false;}
 function setField(k,v){return post('/set?'+k+'='+encodeURIComponent(v),{method:'POST'}).then(poll);}
@@ -551,11 +573,11 @@ function savePass(e,hand){if(e)e.preventDefault();const i=$(hand?'wpass2':'wpass
 const KIND={1:'PC (ASCOM)',2:'ASIAIR',3:'INDI rig'};
 function useMount(m){const host=m.kind==2&&m.gw?'':m.addr;let q='drive='+m.kind+'&ahost='+encodeURIComponent(host);if(m.kind==1)q+='&aport='+m.port;
  return post('/set?'+q,{method:'POST'}).then(poll).then(()=>cmd('pctest'));}
-function mountScan(b){scanning=1;several=0;return scanRun('mounts',$(b?'mlist2':'mlist'),b,(box,r,msg)=>{if(!r.items.length)return msg('No mount found on '+esc(r.net)+'. Is the ASIAIR, rig or PC switched on and on this WiFi?',1);
+function mountScan(b){scanning=1;several=0;return scanRun('mounts',$(b?'mlist2':'mlist'),b,(box,r,msg)=>{if(!r.items.length)return b?msg('No mount found on '+esc(r.net)+'. Is the ASIAIR, rig or PC switched on and on this WiFi?',1):box.innerHTML='';
  const port=m=>m.kind==1&&m.port!=11111?':'+m.port:'',lab=m=>KIND[m.kind]+' at '+esc(m.addr)+port(m);
- if(r.items.length==1){msg('Found '+lab(r.items[0])+'. Testing it…');return useMount(r.items[0]);}
+ if(r.items.length==1){msg('Found '+lab(r.items[0])+'. Testing it…');return useMount(r.items[0]).then(()=>msg('Found '+lab(r.items[0])+'.'));}
  several=1;box.innerHTML=(b?'<p class="note" style="text-align:left;margin:12px 4px">More than one found. Which is yours?</p>':'')+'<div class="rows">'+r.items.map((m,i)=>rowB(i,KIND[m.kind],esc(m.addr)+port(m))).join('')+'</div>';
- box.querySelectorAll('button').forEach(x=>x.onclick=()=>{const m=r.items[x.dataset.i];several=0;msg(lab(m)+': testing it…');useMount(m);});}).finally(()=>{scanning=0;render();});}
+ box.querySelectorAll('button').forEach(x=>x.onclick=()=>{const m=r.items[x.dataset.i];several=0;msg(lab(m)+': testing it…');useMount(m).then(()=>msg(lab(m)+'.'));});}).finally(()=>{scanning=0;render();});}
 function setTarget(){if(confirm('Replace the saved target with where the Sun is now? Only do this with the Sun centred in your main camera.')){cmd('settarget');go('');}}
 function upd(){const f=$('fwfile').files[0];if(!f)return;if(!confirm('Stop the finder and install '+f.name+'?')){$('fwfile').value='';return;}const fd=new FormData();fd.append('fw',f,f.name);
  const x=new XMLHttpRequest();x.open('POST','/update');x.upload.onprogress=e=>{if(e.lengthComputable)T('updmsg','Uploading '+Math.round(100*e.loaded/e.total)+'%');};

@@ -5,7 +5,7 @@
 
 namespace {
 
-constexpr int MAX_RADIUS = 160;
+constexpr int MAX_RADIUS = 400;  // the whole 800 x 600 frame (160 until 27 Dec 2026: Jupiter, 5 deg down in the picture, wasn't looked at)
 constexpr int WIN = 2 * MAX_RADIUS + 1;
 constexpr int TILE = 16;
 constexpr int MAX_TILES = (WIN + TILE - 1) / TILE;
@@ -37,7 +37,9 @@ PointFindResult findPoint(const uint8_t* img, int w, int h, float cxf, float cyf
   const int ww = x1 - x0 + 1, wh = y1 - y0 + 1;
 
   // 1. Background: tile medians, joined bilinearly between tile centres.
-  static float tile[MAX_TILES][MAX_TILES];
+  static float (*tile)[MAX_TILES] = nullptr;  // taken on first use, as the buffers below
+  if (!tile) tile = (float (*)[MAX_TILES])malloc(sizeof(float) * MAX_TILES * MAX_TILES);
+  if (!tile) { r.reason = "no memory for the point finder"; return r; }
   const int tx = (ww + TILE - 1) / TILE, ty = (wh + TILE - 1) / TILE;
   for (int j = 0; j < ty; j++)
     for (int i = 0; i < tx; i++) {
@@ -56,17 +58,18 @@ PointFindResult findPoint(const uint8_t* img, int w, int h, float cxf, float cyf
     return (1 - v) * ((1 - u) * tile[j][i] + u * tile[j][i1]) + v * ((1 - u) * tile[j1][i] + u * tile[j1][i1]);
   };
   // Noise: median absolute deviation of what's left (in quarter levels).
-  static uint16_t dev[512];
+  static uint32_t dev[512];  // 32 bits: on a black sky most of the 103,041 pixels fall in one bin (26 Dec 2026: 16 wrapped round)
   memset(dev, 0, sizeof dev);
   double bsum = 0;
-  for (int y = y0; y <= y1; y++)
-    for (int x = x0; x <= x1; x++) {
+  const int every = ww * wh > 160000 ? 2 : 1;  // a quarter of a big window's pixels are plenty for the noise
+  int n = 0;
+  for (int y = y0; y <= y1; y += every)
+    for (int x = x0; x <= x1; x += every, n++) {
       const float b = bgAt(x, y);
       bsum += b;
       int d = (int)lroundf(fabsf(img[y * w + x] - b) * 4);
       dev[d > 511 ? 511 : d]++;
     }
-  const int n = ww * wh;
   int acc = 0, mad = 0;
   for (; mad < 511; mad++) {
     acc += dev[mad];
@@ -78,7 +81,7 @@ PointFindResult findPoint(const uint8_t* img, int w, int h, float cxf, float cyf
   const float thr = 5.0f * r.noise > 3.0f ? 5.0f * r.noise : 3.0f;
 
   // 2. Groups of pixels above the threshold (flood fill, 8-connected).
-  // The work buffers (29 kB) are taken on first use, not fixed: a finder that never looks for a planet keeps that RAM
+  // The work buffers (97 kB) are taken on first use, not fixed: a finder that never looks for a planet keeps that RAM
   // (the ESP32-CAM has no PSRAM). On the S3 an allocation this size comes from PSRAM.
   constexpr size_t SEEN_WORDS = (WIN * WIN + 31) / 32, STACK_LEN = 2 * 4096;
   static uint32_t* seen = nullptr;
@@ -87,12 +90,16 @@ PointFindResult findPoint(const uint8_t* img, int w, int h, float cxf, float cyf
   if (!stack) stack = (int16_t*)malloc(STACK_LEN * sizeof(int16_t));
   if (!seen || !stack) { r.reason = "no memory for the point finder"; return r; }
   memset(seen, 0, SEEN_WORDS * sizeof(uint32_t));
+  float lowest = 255;  // the darkest tile: a pixel not above it by the threshold isn't above its own background either
+  for (int j = 0; j < ty; j++)
+    for (int i = 0; i < tx; i++) if (tile[j][i] < lowest) lowest = tile[j][i];
   auto idx = [&](int x, int y) { return (y - y0) * ww + (x - x0); };
   auto isSeen = [&](int k) { return (seen[k >> 5] >> (k & 31)) & 1u; };
   auto mark = [&](int k) { seen[k >> 5] |= 1u << (k & 31); };
   auto res = [&](int x, int y) { return img[y * w + x] - bgAt(x, y); };
   for (int y = y0; y <= y1; y++)
     for (int x = x0; x <= x1; x++) {
+      if (img[y * w + x] <= lowest + thr) continue;
       const int k0 = idx(x, y);
       if (isSeen(k0) || res(x, y) <= thr) continue;
       int sp = 0, area = 0, px = x, py = y;

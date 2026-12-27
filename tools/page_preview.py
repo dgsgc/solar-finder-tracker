@@ -32,7 +32,7 @@ BASE = {
            "sta": "joined, 10.0.0.23", "link": "connected to 10.0.0.1:4400 (device 0)", "err": "", "search": -1,
            "relocating": False, "relocPct": -1},
     "wait": {"seen": False, "stillS": 0}, "heap": 74210, "sensor": "OV2640", "largest": 34804,
-    "board": "ESP32-S3", "psram": True, "camCore": True, "visual": False, "useSet": False, "voice": {"hw": True, "on": False, "vol": 22}, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "body": "Sun", "nightTest": True, "nightMoves": False, "filtersOff": False, "safety": False, "autoStart": False, "autoNote": "", "autoWait": False, "decBl": 2500, "frameSize": 1,
+    "board": "ESP32-S3", "psram": True, "camCore": True, "visual": False, "useSet": False, "temp": {"c": 52.3, "max": 58.1, "hot": 75}, "body": "Sun", "nightTest": True, "nightMoves": False, "filtersOk": False, "filtersOff": False, "safety": False, "decBl": 2500, "frameSize": 1,
     "frameSizes": ["320x240", "640x480", "800x600", "1024x768", "1280x1024"],
     "stateText": "IDLE", "hint": "", "log": [], "holdS": -1, "holdMax": 0.0, "tcPct": -1, "stopWhy": "",
     "mc": {"st": "off", "msg": "", "auto": True, "cont": False, "ask": False, "pic": False, "subs": 0, "crop": False, "hand": False, "kind": "none",
@@ -133,10 +133,6 @@ def scene(name):
         s.update(mode="centring", stateText="HOLDING (centred)", holdS=40, holdMax=0.8, targetSet=True, visual=True)
         s["sun"].update(x=160.3, y=119.8)
         s["mc"].update(st="frame", hand=True, msg="Moved 3.0'. Centred in the eyepiece? Press Done.")
-    elif name == "autowait":  # set up, Start by itself on, the ASIAIR app not connected yet
-        s.update(mode="idle", stateText="IDLE", targetSet=True, autoStart=True,
-                 autoNote="Waiting for the ASIAIR: open the ASIAIR app and connect the mount.", autoWait=True)
-        s["sun"].update(found=False)
     elif name == "framing":   # target set, holding; framing moved 3'
         s.update(mode="centring", stateText="HOLDING (centred)", holdS=300, holdMax=0.8)
         s["sun"].update(x=160.3, y=119.8)
@@ -198,6 +194,9 @@ class H(BaseHTTPRequestHandler):
             b = page().replace(b"var T0='dark';", b"var T0='dark';localStorage.setItem('sfTheme','night');") if "night" in u.query else page()  # /?night: the red view
             if q.get("body"): b = b.replace(b"let bodySel='Sun'", b"let bodySel='" + q["body"].encode() + b"'")  # /?body=Moon or Planets: opens on that
             return self.send(b, "text/html; charset=utf-8")
+        if u.path == "/apple-touch-icon.png":
+            h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "SolarFinder", "IconPng.h")).read()
+            return self.send(bytes(map(int, h[h.index("{") + 1:h.index("}")].replace("\n", "").strip(" ,").split(","))), "image/png")
         if u.path == "/status":
             return self.send(json.dumps(scene(state["scene"])).encode(), "application/json")
         if u.path == "/snap.jpg":
@@ -223,11 +222,11 @@ class H(BaseHTTPRequestHandler):
             return self.send(b"ok", "text/plain")
         if u.path == "/cmd":
             c = q.get("do", ""); cur = state["scene"]
-            if q.get("filters") == "1": BASE["filtersOff"] = False
+            if q.get("filters") == "1": BASE["filtersOff"] = False; BASE["filtersOk"] = True
             if c == "start" and q.get("body"):
                 state["scene"] = "night:" + q["body"]
             elif c == "stop" and (cur.startswith("night:") or cur in ("moon", "moonhold")):
-                state["scene"] = "idle"; BASE["filtersOff"] = True
+                state["scene"] = "idle"; BASE["filtersOff"] = True; BASE["filtersOk"] = False
             elif c == "start":
                 state["scene"] = "setupfind" if cur == "linked" else "finding" if cur in ("pc", "idle", "asiair") else cur
             elif c == "stop":
@@ -238,8 +237,6 @@ class H(BaseHTTPRequestHandler):
                 state["scene"] = "setup"
             elif c == "safetyok":
                 BASE["safety"] = True
-            elif c == "autostart":
-                state["scene"] = "autowait" if q.get("on") == "1" else "asiair"
             log(f"(preview) cmd {c} {q}")
             return self.send(b"ok", "text/plain")
         if u.path == "/set":

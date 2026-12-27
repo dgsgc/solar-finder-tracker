@@ -6,7 +6,7 @@ The finder's case, solar filter parts and optional risers, printed and in use (1
 | File | Part | Size (mm) |
 |---|---|---|
 | `sft-case-body.stl` | Case body with the finder-shoe foot and the square boss the filter cap fits on | 52 × 67 × 57 |
-| `sft-case-lid.stl` | Lid: screws onto the open side of the body, with the speaker grille | 67 × 44 × 6 |
+| `sft-case-lid.stl` | Lid: screws onto the open side of the body, with a grille (it was for the optional voice, now gone; an updated case will follow) | 67 × 44 × 6 |
 | `sft-lens-holder.stl` | Lens holder: goes in the filter cap behind the ring, round the lens, to keep it straight; 14 mm hole | 36.6 × 36.6 × 4 |
 | `sft-filter-cap.stl` | Solar filter cap, 27 mm window | 40 × 40 × 27 |
 | `sft-filter-ring.stl` | Ring that clamps the 32–34 mm square of ISO 12312-2 film inside the cap | 36.7 × 36.7 × 7 |

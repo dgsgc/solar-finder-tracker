@@ -88,6 +88,7 @@ struct PcRun {
   // GSServer with ASCOM turned off through its SkyApi, a ZWO driver that needs reconnecting).
   double tRa = 0, tDec = 0;
   bool landCheck = false;
+  bool landOff = false;   // the last centring slew ended elsewhere by the mount's own numbers: the picture decides
   bool lowSaid = false;  // the search said it leaves out points near the horizon
 } pr;
 
@@ -153,7 +154,7 @@ void netCmd(const String& a) {
   if (a.startsWith("channel ")) {
     const int c = a.substring(8).toInt();
     if (c < 1 || c > 13 || !apIsOn || WiFi.status() == WL_CONNECTED) { Serial.println("NET channel 1 to 13, with SolarFinder on and no other WiFi joined"); return; }
-    WiFi.softAP(AP_SSID, AP_PASSWORD, c);
+    WiFi.softAP(apName(), AP_PASSWORD, c);
   }
   uint8_t ch = 0; wifi_second_chan_t second;
   esp_wifi_get_channel(&ch, &second);
@@ -311,7 +312,7 @@ static uint32_t apHoldUntil = 120000, apOffAtMs = 0, staLostMs = 0;
 void apOn() {
   if (apIsOn) return;
   WiFi.mode(pc.ssid[0] ? WIFI_AP_STA : WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASSWORD, AP_CHANNEL);
+  WiFi.softAP(apName(), AP_PASSWORD, AP_CHANNEL);
   apIsOn = true; apOffAtMs = 0; apHoldUntil = millis() + 120000;
   dnsCaptive = -1; dnsUpdate();
   logMsg("SolarFinder WiFi back on.");
@@ -322,7 +323,7 @@ static void apOffNow() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   apIsOn = false; apOffAtMs = 0;
-  logMsg("SolarFinder WiFi off: the finder is http://%s.local or http://%s on '%s'.", HOST_NAME, WiFi.localIP().toString().c_str(), pc.ssid);
+  logMsg("SolarFinder WiFi off: the finder is http://%s.local or http://%s on '%s'.", hostName(), WiFi.localIP().toString().c_str(), pc.ssid);
 }
 // The page's buttons: off in a few seconds (so the reply gets back first), or keep it on.
 bool apOffSoon() { if (!apIsOn || WiFi.status() != WL_CONNECTED) return false; apStay = false; apOffAtMs = millis() + 3000; return true; }
@@ -607,7 +608,14 @@ void pcFieldRotate() {
 // The ZWO AM driver (6 Dec 2026) says -1 (unknown) at the home position and only gives a side once the
 // mount has slewed, so a driver that said -1 when connecting is asked again (until it answers or errors).
 static int pierSide() {
-  if (airMode()) return al.canPier ? airPier() : -1;
+  if (airMode()) {
+    // Not known when it connected doesn't mean never (27 Dec 2026: the mount had only just been connected in the ASIAIR app,
+    // so the morning's calibration was saved with no side, and the first move after midday went the wrong way). Ask again.
+    int p = airPier();
+    if (p < 0) { delay(300); p = airPier(); }
+    if (p >= 0) al.canPier = true;
+    return p;
+  }
   double v;
   if (!al.canPier && pierAsked) return -1;
   if (!getNum("sideofpier", &v)) { pierAsked = true; al.canPier = false; return -1; }
@@ -626,69 +634,6 @@ void pcTest() {
   if (u < 0) { logMsg("  No time from the PC or the phone."); return; }
   const SunPos s = sunPosition(u, al.lat, al.lon, al.eqSys == 2);
   logMsg("  Sun: RA %.3f h, Dec %.2f, altitude %.1f deg", s.raHours, s.decDeg, s.altDeg);
-}
-
-// ---------------- Start by itself ----------------
-// Opt-in, and only once a target is saved (the first-time setup done) and the user has confirmed on the
-// page that they know the mount will move without a press. Wireless routes only (ST-4 needs the user's
-// GoTo). While idle it checks every 20 s whether the mount can be reached (the ASIAIR app has connected
-// it and set the site; the PC or INDI driver answers, and is connected if it wasn't) and the Sun is up,
-// then starts Find once. Not again until the link drops and comes back (an ASIAIR restart, say) or the
-// finder restarts, so Stop stays stopped.
-// autoStart and autoDone live in SolarFinder.ino (used there first).
-static uint32_t autoProbeAt = 0;
-static bool autoProbed = false;
-static char autoNote[120] = "";
-
-void loadAutoStart() { prefs.begin("solarfinder", true); autoStart = prefs.getBool("autostart", false); prefs.end(); }
-static void saveAutoStart() { prefs.begin("solarfinder", false); prefs.putBool("autostart", autoStart); prefs.end(); }
-void setAutoStart(bool on) {
-  if (on && !targetSet()) { logMsg("Start by itself: finish the first-time setup first."); return; }
-  if (on == autoStart) return;
-  autoStart = on;
-  autoProbed = false;
-  autoNote[0] = 0;
-  saveAutoStart();
-  logMsg(on ? "Start by itself on: Find starts once the mount is connected and the Sun is up." : "Start by itself off.");
-}
-const char* autoStartNote() { return autoStart ? autoNote : ""; }
-// Waiting to start by itself: the page shows FINDING THE SUN with what it waits for, and Stop skips it.
-bool autoWaiting() { return autoStart && targetSet() && !autoDone && !autoSkip && mode == Mode::IDLE && !tc.active; }
-
-static int mountWokeAtHome();  // below
-void autoStartUpdate() {
-  if (!autoStart) return;
-  if (!targetSet()) { autoStart = false; saveAutoStart(); logMsg("Start by itself turned off (no saved target)."); return; }
-  if (mode != Mode::IDLE || tc.active || !camOk || autoSkip) return;
-  if (filtersOff) { strlcpy(autoNote, "Last used at night: fit both solar filters, then press Find the Sun.", sizeof(autoNote)); return; }
-  const uint32_t now = millis();
-  if (autoProbed && now - autoProbeAt < 20000) return;
-  if (!autoProbed && now < 5000) return;  // let the WiFi come up first
-  autoProbed = true;
-  autoProbeAt = now;
-  if (!pcOpen()) {
-    autoDone = false;
-    if (airMode() && (strstr(al.err, "0, 0") || strstr(al.err, "not connected"))) strlcpy(autoNote, "Waiting for the ASIAIR: open the ASIAIR app and connect the mount.", sizeof(autoNote));
-    else snprintf(autoNote, sizeof(autoNote), "Waiting for the mount: %s", al.err);
-    return;
-  }
-  if (autoDone) { strlcpy(autoNote, "Started once since the mount connected. Press Find the Sun to start again.", sizeof(autoNote)); return; }
-  const double u = utcNow();
-  if (u < 0) { strlcpy(autoNote, "Waiting for the time from the mount.", sizeof(autoNote)); return; }
-  const SunPos s = sunPosition(u, al.lat, al.lon, al.eqSys == 2);
-  if (s.altDeg < MIN_SUN_ALT_DEG) { snprintf(autoNote, sizeof(autoNote), "Waiting for the Sun to be %.0f\xC2\xB0 up (now %.0f\xC2\xB0).", MIN_SUN_ALT_DEG, s.altDeg); return; }
-  autoNote[0] = 0;
-  const int woke = lastSun.found ? -1 : mountWokeAtHome();  // a GoTo would follow: only from a position the mount knows
-  if (woke >= 0) {
-    autoSkip = true;
-    char b[160];
-    snprintf(b, sizeof(b), "Didn't start by itself: the mount says it's at home, but it was following the Sun %d min ago. "
-             "If it really is at home, press Find the Sun.", woke);
-    stopFinder(b);
-    return;
-  }
-  logMsg("Start by itself: the mount is connected and the Sun is up.");
-  startFinder();
 }
 
 // ---------------- Slews and pulses ----------------
@@ -749,6 +694,9 @@ static bool slewDone() {
             stopFinderf("%s not found within 20 deg. Check the mount is level and faces north, and its site and time.", bodyUc());
           return false;
         }
+        // Centring: the finder sees where the target went, whatever the mount says. 27 Dec 2026: the ASIAIR put its position
+        // right in the middle of a slew (it had solved the Preview), and the slew had gone exactly where it should.
+        if (pr.step == PcStep::CENTRE) { logMsg("  Checking it in the finder's picture instead."); pr.landOff = true; return true; }
         stopFinder("Slew failed: the mount didn't go where it was sent. Is that below its horizon or altitude limit? "
                    "Otherwise check its driver is connected and accepting commands (disconnect and reconnect it), then try again.");
         return false;
@@ -789,43 +737,6 @@ void pcTrackRestore() {
   snprintf(p, sizeof(p), "TrackingRate=%d", r);
   if (alPut("trackingrate", p)) logMsg("Mount tracking put back to %s.", RATE_NAMES[r & 3]);
   else logMsg("Couldn't put the mount's tracking back to %s (%s): set it in its driver before imaging.", RATE_NAMES[r & 3], al.err);
-}
-
-// ---------------- Following the Sun, remembered over a power cut ----------------
-// A mount without absolute encoders (an HEQ5 with EQMOD, say) wakes from a power cut believing it's at home, wherever
-// it points. A GoTo by itself from there, with the Sun behind cloud, would go somewhere wrong, maybe into the pier
-// (8 Dec 2026). So while holding, the finder notes on its flash when it last followed the Sun (every 5 min). If Start
-// by itself is about to slew within 30 min of that, the Sun isn't in view and the mount says it's at home or parked, it
-// doesn't: the page says why. Find the Sun overrides it (the user has checked the mount really is at home). Stop
-// clears the note. (AM mounts keep their position through a power cut, so they don't say home.)
-static const uint32_t FOLLOW_EVERY_MS = 300000, FOLLOW_WINDOW_S = 1800;
-static uint32_t followT = 0, followSavedMs = 0;  // unix s of the last note (0: none); when it was written
-static bool followSaved = false;
-static void followSave(uint32_t t) { followT = t; prefs.begin("solarfinder", false); prefs.putUInt("followt", t); prefs.end(); }
-void followLoad() { prefs.begin("solarfinder", true); followT = prefs.getUInt("followt", 0); prefs.end(); }
-void followClear() { if (followT) followSave(0); followSaved = false; }
-void followUpdate() {
-  if (mode != Mode::CENTRING || centredCount < 2 || findBody != SkyBody::SUN) return;  // the Sun only
-  const uint32_t now = millis();
-  if (followSaved && now - followSavedMs < FOLLOW_EVERY_MS) return;
-  const double u = utcNow();
-  if (u < 0) return;
-  followSaved = true; followSavedMs = now;
-  followSave((uint32_t)u);
-}
-// Start by itself: true if the mount may have lost power while following the Sun (see above).
-static int mountWokeAtHome() {  // minutes since it last followed the Sun, or -1
-  if (!followT) return -1;
-  const double u = utcNow();
-  if (u < 0 || u - followT > FOLLOW_WINDOW_S || u < followT - 600.0) return -1;
-  double ra, dec;
-  bool parked = false;
-  const bool home = readPointing(&ra, &dec) && fabs(dec) > 88.5;
-  if (!airMode()) getBool("atpark", &parked);
-  if (!home && !parked) return -1;
-  logMsg("The mount says it's %s (Dec %.1f), but the finder was following the Sun %.0f min ago: it may have lost power "
-         "while pointing elsewhere.", parked ? "parked" : "at home", dec, (u - followT) / 60);
-  return (int)max(1.0, (u - followT) / 60 + 0.5);
 }
 
 // Direction to Alpaca GuideDirections: 0 north, 1 south, 2 east, 3 west.
@@ -918,7 +829,9 @@ void pcStop() {
 
 // A centring error too big for pulses: one slew by the offset, using the calibration's
 // px-per-arcsec vectors. Returns false if it couldn't (then the caller pulses instead).
+bool pcLandOff() { const bool b = pr.landOff; pr.landOff = false; return b; }
 bool pcCentreSlew(float ex, float ey) {
+  pr.landOff = false;
   const float det = cal.eX * cal.nY - cal.nX * cal.eY;
   if (fabsf(det) < 1e-9f) return false;
   const double eastAs = (ex * cal.nY - cal.nX * ey) / det;   // arcsec of pointing east
@@ -1163,7 +1076,12 @@ void planetStarsUpdate() {
 void planetCentred() {
   pcPrevRate = -1;
   if (airMode()) airTrackKeep();
-  stopFinderf("%s centred: start capturing. Tracking left at Sidereal.", bodyUc());
+  const char* r = mcNightResult();
+  char why[200] = "";
+  if (r[0] && !mcNightCentred()) snprintf(why, sizeof(why), " %s", r);
+  if (mcNightCentred()) logMsg("%s is in the %s middle.", bodyUc(), visualUse ? "eyepiece's" : "main camera's");
+  nightViewKeep();
+  stopFinderf("%s centred: start capturing.%s Tracking left at Sidereal.", bodyUc(), why);
 }
 
 // ---------------- Calibration by test slews ----------------
@@ -1224,7 +1142,7 @@ static void pcCalDone() {
   pr.lastPierCheck = millis();
   logMsg("Calibration saved (side of pier %s).", cal.pier == 0 ? "east" : cal.pier == 1 ? "west" : "unknown");
   if (pr.thenCentre) beginCentring();
-  else if (!targetSet()) stopFinder("Calibration saved. First-time setup: press Find the Sun.");
+  else if (!targetSet()) stopFinder("Calibration saved. First-time setup: press Find.");
   else stopFinder("Calibration saved.");
 }
 
@@ -1250,6 +1168,11 @@ static void pcCalVectors(float xE, float yE) {
   const float cosA = (nX * eX + nY * eY) / (nLen / as) / (eLen / as);
   const float angle = acosf(constrain(fabsf(cosA), 0.0f, 1.0f)) * 180.0f / (float)M_PI;
   logMsg("Test slews moved %s %.1f px (N) and %.1f px (E), axes %.0f deg apart; expected %.1f px", bodyThe(), nLen, eLen, angle, expect);
+  // Far too long: what was followed changed between the looks (27 Dec 2026: one faint star, then another; 331 px for 32).
+  if (nLen > expect * 1.7f || eLen > expect * 1.7f) {
+    stopFinderf("Calibration failed: %s moved much further than the mount did. The finder may have been following a star. Try again.", bodyThe());
+    return;
+  }
   if (angle < 45) { stopFinderf("Calibration failed: north and east moved %s the same way.", bodyThe()); return; }
   cal = Calibration();
   cal.frameW = frameW;

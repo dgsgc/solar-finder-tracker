@@ -17,6 +17,7 @@ enum class SkyBody : uint8_t { SUN, MOON, VENUS, MARS, JUPITER, SATURN };
 constexpr float NIGHT_MIN_SUN_SEP_DEG = 20.0f;   // owner, 14 Dec 2026
 constexpr float NIGHT_MIN_ALT_DEG = 10.0f;       // lower, the haze and the mount's limits
 constexpr int NIGHT_MAX_AEC = 1200, NIGHT_MAX_GAIN = 30;  // the camera's longest exposure (lines) and most gain
+constexpr float MOON_MAX_SUN_ALT_DEG = -0.833f;  // sunset. The filters are off, and the path of a slew isn't checked against the Sun (owner, 27 Dec 2026)
 constexpr float PLANET_MAX_SUN_ALT_DEG = -6.0f;  // end of civil twilight
 
 struct SkyBodyPos {
@@ -76,6 +77,10 @@ inline const char* nightRefusal(SkyBody b, const SkyBodyPos& p, bool nightMovesO
   }
   if (p.altDeg < NIGHT_MIN_ALT_DEG) {
     snprintf(why, n, "%s is too low (%.0f\xC2\xB0; %.0f\xC2\xB0 or more needed).", The, p.altDeg, (double)NIGHT_MIN_ALT_DEG);
+    return why;
+  }
+  if (b == SkyBody::MOON && p.sunAltDeg > MOON_MAX_SUN_ALT_DEG) {
+    snprintf(why, n, "The Moon has to wait until the Sun has set, because the solar filters come off for it.");
     return why;
   }
   if (b != SkyBody::MOON && p.sunAltDeg > PLANET_MAX_SUN_ALT_DEG) {

@@ -45,7 +45,7 @@ static void impScan() {
   const int n = impSearch();
   for (int i = 0; i < n && i < 30; i++) {
     const String name = WiFi.SSID(i);
-    if (!name.length() || name == AP_SSID) continue;
+    if (!name.length() || name.startsWith(AP_SSID)) continue;
     char rssi[8];
     snprintf(rssi, sizeof(rssi), "%d", (int)WiFi.RSSI(i));
     const char* s[] = {name.c_str(), rssi, WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "NO" : "YES"};
@@ -67,7 +67,7 @@ static void impHandle() {
       else impByte(improv::TYPE_STATE, improv::STATE_READY);
       return;
     case improv::CMD_INFO: {
-      const char* s[] = {"SFT Solar Finder & Tracker", FW_VERSION, BOARD_NAME, HOST_NAME};
+      const char* s[] = {"SFT Solar Finder & Tracker", FW_VERSION, BOARD_NAME, hostName()};
       impResult(improv::CMD_INFO, s, 4);
       return;
     }
@@ -111,7 +111,7 @@ void improvUpdate() {
   if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == pc.ssid) {
     impTrying = false;
     pcSave();
-    logMsg("WiFi set over USB: joined '%s', saved. Open http://%s.local or http://%s", pc.ssid, HOST_NAME, WiFi.localIP().toString().c_str());
+    logMsg("WiFi set over USB: joined '%s', saved. Open http://%s.local or http://%s", pc.ssid, hostName(), WiFi.localIP().toString().c_str());
     impJoined(improv::CMD_WIFI);
     return;
   }

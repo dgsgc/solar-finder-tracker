@@ -1,11 +1,11 @@
-# Solar finder: the ways to use it
+# SFT: the ways to use it
 
 Everything goes over WiFi. The ST-4 relay route was taken out on 25 Dec 2026 (0.9.5 is the last version with it).
 
 | Rig | How the finder moves the mount | Getting the Sun into view | What the user does | Status |
 |---|---|---|---|---|
 | **Windows PC at the scope** (NINA, SharpCap, FireCapture), mount's USB in the PC | **PC mode (main):** ASCOM Alpaca over WiFi, through the PC's mount driver | The finder works out where the Sun is, slews there and searches | Level the mount, point it roughly north, press Find. Setup: [pc-setup.md](pc-setup.md) | Firmware written; passes 19 situations in the Mac simulator; checked against ASCOM's telescope simulator and a real ZWO AM3N through ZWO's driver (ZWO's driver ignores guide pulses, so it holds with MoveAxis). **Not tested yet:** the finder itself moving a real mount this way |
-| **ASIAIR** | **ASIAIR mode (main):** the ASIAIR's mount commands on port 4400, over WiFi; nothing to install | As PC mode | As PC mode | Firmware written; passes 8 situations in the Mac simulator; works with a ZWO AM3N through an ASIAIR, on the real Sun (22 Dec 2026). **Not tested yet:** a meridian flip, other mounts. |
+| **ASIAIR** | **ASIAIR mode (main):** the ASIAIR's mount commands on port 4400, over WiFi; nothing to install | As PC mode | As PC mode | Firmware written; passes 8 situations in the Mac simulator; works with a ZWO AM3N through an ASIAIR, on the real Sun (22 Dec 2026). **Not tested yet:** a meridian flip while it's holding, other mounts. |
 | **StellaVita, StellarMate, Astroberry, KStars/Ekos** (INDI rigs) | **INDI mode:** the rig's INDI server, port 7624, over WiFi; nothing to install | As PC mode | As PC mode; type the rig's address. [indi-mode.md](indi-mode.md) | Firmware written (6 Dec 2026); checked against INDI's telescope simulator; passes 5 situations in the Mac simulator. **Not tested yet** on a real mount. StellaVita: one owner reports KStars connecting to it on port 7624, so it should work |
 
 The capture always stays where it is now: SharpCap on the PC, the ASIAIR, or the camera itself. The finder only points and holds.

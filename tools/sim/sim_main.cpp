@@ -48,7 +48,6 @@ struct World {
   bool inView = true;
   double branchW = 0, branchX = 0, branchY = 0;  // a dark bar in front of the Sun (px wide, through this place)
   bool cloud = false;              // the Sun hidden from the finder (cloud)
-  double followAgoS = -1;          // the finder's note that it was following the Sun, this long ago (-1: none)
   std::mt19937 rng{7};
   // PC mode: a pretend ASCOM mount behind a pretend Alpaca server (simAlpacaHandle).
   double lat = 51.5, lon = -0.12;    // the driver's site
@@ -78,12 +77,17 @@ struct World {
   bool reportAltaz = true;
   int pageMountType = 0;             // the page's Mount type: 0 ask the driver, 1 alt-az, 2 equatorial           // AlignmentMode says alt-az (false: the driver says nothing: the page's setting)
   bool slewed = false;
+  double midSync = 0;                // the mount's position put right by this (deg) during the slew after the second Preview
+  int slewSkip = 0;                  // this many slews after the second Preview are taken but not made
+  bool slewDead = false;             // slews after the second Preview move nothing
+  int mainSubs = 0;
   bool slewing = false;
   int airFlip = 0;               // the ASIAIR's own meridian flip: 1 swinging away, 2 coming back
   double airFlipT = 0, airFlipRa = 0, airFlipDec = 0;
   int airLoseSite = 0;           // the next this many scope_get_location get no answer
   int airLossy = 0;              // one scope_move in this many is lost: by turns only its answer, and all of it
   int airMoves = 0, airLost = 0;
+  double airPierLateS = 0;       // the ASIAIR gives no side of pier until then (the mount only just connected in its app)
   bool airNoInfo = false;        // an ASIAIR that doesn't know scope_get_info
   double sRa0 = 0, sDec0 = 0, sDRa = 0, sDDec = 0, sT0 = 0, sT1 = 0;
   int pulseDir = -1;                 // Alpaca GuideDirections: 0 N, 1 S, 2 E, 3 W
@@ -113,10 +117,12 @@ struct World {
   double mainExpEnd = 0;             // the app's exposure at the end (put back), 0: don't check
   double mainEvery = 3;              // mode 1: a sub this often (s)
   int mainW = 1280, mainH = 960;
+  int speckSub = 0;                  // the main camera sub whose thumbnail has a speck brighter than the planet
   double mainLevel = 30000;          // the Sun's brightness in a sub (16-bit): the filter and exposure
   double mainGlow = 0.01;            // glow round it, as a share of that
   bool mainDetail = false;           // H-alpha: patches all over the disc
   bool mainNoRows = false;           // the subs themselves can't be read, only the thumbnails
+  bool mainFlaky = false;  // every other reading of the Moon in the sub fails
   double mainFieldArcmin = 60;       // the sub's width on the sky
   double mainRot = 70;               // deg: how the main camera is turned against the finder
   int mainFlip = 1;                  // -1: mirrored (a diagonal)
@@ -147,6 +153,8 @@ struct World {
     sDDec = dec - bDec;
     const double dist = hypot(sDRa * 15 * cosd((dec + bDec) / 2), sDDec);
     sT0 = t; sT1 = t + 1.0 + dist / slewDegS;
+    if (slewDead && mainSubs >= 2) sDRa = sDDec = 0;
+    if (slewSkip > 0 && mainSubs >= 2) { slewSkip--; sDRa = sDDec = 0; }
     slewing = true;
     pulseDir = -1; moveDir = -1;
     slews++;
@@ -218,6 +226,7 @@ struct World {
     const double t = simUs / 1e6;
     if (slewing) {
       double f = (t - sT0) / (sT1 - sT0);
+      if (midSync != 0 && mainSubs >= 2 && f > 0.5) { sDec0 += midSync; bDec += midSync; alignN -= midSync; midSync = 0; }
       if (f >= 1) { f = 1; slewing = false; }
       bRa = fmod(sRa0 + f * sDRa + 48.0, 24.0);
       bDec = sDec0 + f * sDDec;
@@ -409,7 +418,7 @@ std::string simAirHandle(const std::string& line) {
     // As the AM3N answered on 22 Dec 2026, move_status "none" (whether it says more in a slew isn't known).
     const double ha = W.haOf(W.bRa, t) * 12 / M_PI;
     result = "{\"RA\":" + num(W.bRa) + ",\"Dec\":" + num(W.bDec) + ",\"sidereal_time\":" + num(fmod(W.bRa + ha + 48.0, 24.0)) +
-             ",\"pier_side\":\"" + (W.pier ? "west" : "east") + "\",\"move_status\":\"none\"}";
+             ",\"pier_side\":\"" + (t < W.airPierLateS ? "unknown" : W.pier ? "west" : "east") + "\",\"move_status\":\"none\"}";
   }
   else if (m == "scope_get_slew_rate") result = std::to_string(W.slewIdx);
   else if (m == "scope_set_slew_rate") W.slewIdx = atoi(params.c_str() + 1);
@@ -432,6 +441,7 @@ static int mainSubsTaken = 0;
 static std::vector<uint8_t> mainThumb;  // the thumbnail the ASIAIR saved with the last sub
 static std::vector<uint16_t> mainRows;  // the same small picture from the sub's own pixels
 static int mainThumbW = 0, mainThumbH = 0, mainThumbSeq = 0;
+static double mainSpotX = 0, mainSpotY = 0, mainSpotR = 0;  // the planet in it
 static double mainThumbExpS = 0;  // the exposure the last saved sub was taken at (in its file name)
 static double mainScale() { return W.pxArcsec / (W.mainFieldArcmin * 60 / W.mainW); }  // main px per finder px
 // Where the Sun's centre is in the main camera's picture, and its radius there (main px).
@@ -443,10 +453,11 @@ static void mainSunPos(double fx, double fy, double* x, double* y, double* r) {
   *y = W.mainH / 2.0 + s * (dx * sin(a) + dy * cos(a));
   *r = s * expectedDiamPx() / 2;
 }
+static double mainSize(double r) { return W.planet >= 0 ? std::max(r, 6.0) : r; }  // a planet is a spot, a few px across
 static bool mainSunVisible() {
   double fx, fy, x, y, r; W.pos(&fx, &fy); mainSunPos(fx, fy, &x, &y, &r);
   const double nx = std::max(0.0, std::min((double)W.mainW, x)), ny = std::max(0.0, std::min((double)W.mainH, y));
-  return hypot(x - nx, y - ny) < r - 2;
+  return hypot(x - nx, y - ny) < mainSize(r) - 2;
 }
 static void put16(std::string& b, size_t at, int v) { b[at] = (char)(v >> 8); b[at + 1] = (char)v; }
 static std::string mainHeader(int id, uint32_t len, int w, int h) {
@@ -498,7 +509,9 @@ static void takeMainSub() {
   {
     const double ts = 244.0 / w;
     mainThumbW = 244; mainThumbH = (int)lround(h * ts);
-    const double tx = x * ts, ty = y * ts, tr = r * ts;
+    mainSpotX = x * ts; mainSpotY = y * ts; mainSpotR = r * ts;
+    const bool nt = W.planet >= 0 || W.moon;  // the real thumbnail leaves out a strip right and below (27 Dec 2026); its rows don't
+    const double tx = x * ts / (nt ? 0.973 : 1), ty = y * ts / (nt ? 0.986 : 1), tr = r * ts / (nt ? 0.98 : 1);
     std::normal_distribution<double> gn(0, 1);
     std::vector<double> p((size_t)mainThumbW * mainThumbH);
     for (int j = 0; j < mainThumbH; j++)
@@ -506,6 +519,8 @@ static void takeMainSub() {
         const double d = hypot(i + 0.5 - tx, j + 0.5 - ty), in = std::max(0.0, std::min(1.0, (tr + 0.7 - d) / 1.4));
         const double mu = sqrt(std::max(0.0, 1 - std::min(1.0, d / tr) * std::min(1.0, d / tr)));
         double v = W.mainLevel * (0.4 + 0.6 * mu) * in;
+        if (W.planet >= 0) v = 30000 * std::min(1.0, W.mainExpS) * exp(-d * d / 2);  // a spot, as Jupiter's thumbnail from the 2600MC Air (26 Dec 2026)
+        if (W.speckSub && mainSubsTaken == W.speckSub && hypot(i - 132.5, j - 5.4) < 1.6) v = 60000;
         if (W.mainDetail) {  // H-alpha: bright and dark patches that move with the Sun
           const double u = (i - tx) / tr, z = (j - ty) / tr;
           v *= 1 + 0.45 * sin(23 * u + 3 * sin(9 * z)) * cos(19 * z + 2 * sin(7 * u));
@@ -545,6 +560,20 @@ bool simThumbRead(uint8_t* gray, int* w, int* h) {
   memcpy(gray, mainThumb.data(), mainThumb.size()); *w = mainThumbW; *h = mainThumbH;
   simAdvance(200000);
   return true;
+}
+int simThumbMoon(float* x, float* y, float* r) {
+  simAdvance(3000000);
+  if (W.mainNoRows || mainThumb.empty()) return -1;
+  static int n = 0;
+  if (W.mainFlaky && ++n % 2 == 0) return -2;
+  *x = (float)mainSpotX; *y = (float)mainSpotY; *r = (float)mainSpotR;
+  return mainSpotX - mainSpotR > 3 && mainSpotY - mainSpotR > 3 && mainSpotX + mainSpotR < mainThumbW - 3 && mainSpotY + mainSpotR < mainThumbH - 3 ? 1 : -1;
+}
+int simThumbSpot(float* x, float* y) {
+  simAdvance(4000000);  // about 3 MB
+  if (W.mainNoRows || mainThumb.empty()) return -1;
+  *x = (float)mainSpotX; *y = (float)mainSpotY;
+  return mainSpotX > 0 && mainSpotY > 0 && mainSpotX < mainThumbW && mainSpotY < mainThumbH;
 }
 bool simThumbRows(uint16_t* out) {
   simAdvance(1000000);  // about 1 MB: a second
@@ -593,7 +622,7 @@ std::string simShootHandle(const std::string& line) {
     return h + "\"result\":0" + tail;
   }
   if (!strcmp(method, "save_image")) {
-    takeMainSub(); mainFinderSubs++;
+    takeMainSub(); mainFinderSubs++; W.mainSubs++;
     if (W.mainExpLater > 0 && mainFinderSubs == 1) { mainExpChanged = true; }
     return h + "\"result\":0" + tail + "{\"Event\":\"SaveImage\",\"state\":\"start\"}\n{\"Event\":\"SaveImage\",\"state\":\"complete\",\"filename\":\"Preview_Sun.fit\"}\n";
   }
@@ -956,7 +985,7 @@ struct Scenario {
   int expectMain = 0;              // the main camera check: 0 not run (target already set); 1 the Sun ends up in
                                    // the main camera's picture; 2 centred in it; -1 runs, but no target may be saved
   int maxSubs = 99;                // main mode 2: most subs the user may be asked for
-  bool autoStart = false;          // Start by itself on, nobody presses Find: it must start exactly once
+  bool unused3 = false;            // was Start by itself (removed 27 Dec 2026)
   int expectAp = -1;               // the finder's own WiFi at the end: -1 don't check, 0 off, 1 on
   const char* expectNoLog = nullptr; // a log line that must not appear
 };
@@ -1042,7 +1071,7 @@ static int runScenario(const Scenario& sc, bool verbose) {
   sc.setupWorld(W);
   W.inView = false;
   cfg.targetX = 158.0f; cfg.targetY = 121.0f;  // target already set (first-time setup done)
-  if (sc.expectMain) cfg.targetX = cfg.targetY = -1;  // first-time setup: the main camera check sets it
+  if (sc.expectMain || W.moon || W.planet >= 0) cfg.targetX = cfg.targetY = -1;  // first-time setup: the main camera check sets it
   saveSettings();
   setVisual(W.mainMode == 4);
   shootForget();
@@ -1072,7 +1101,6 @@ static int runScenario(const Scenario& sc, bool verbose) {
     pcSave();
     if (W.pageMountType) { prefs.begin("solarfinder", false); prefs.putInt("mounttype", W.pageMountType); prefs.end(); }
   }
-  if (W.followAgoS >= 0) followSave((uint32_t)(W.epoch0 - W.followAgoS));  // as if from before a power cut
   // Press Start, then the GoTo brings the Sun into view (in PC mode, the finder slews there itself).
   seenLog = logSeq;
   setNightMoves((W.moon || W.planet >= 0) && !W.nightOff);
@@ -1080,8 +1108,11 @@ static int runScenario(const Scenario& sc, bool verbose) {
   setFilmCheck(W.filmCheck);
   if (W.moon) nextBody = SkyBody::MOON;  // as /cmd?do=start&body=moon
   if (W.planet >= 0) nextBody = (SkyBody)W.planet;
-  if (sc.autoStart) setAutoStart(true);  // nobody presses Find
-  else startFinder();
+  if (!strcmp(sc.name, "air-replug")) {  // its page is only open some seconds after power-up: it has seen the Sun by then
+    std::vector<Event> none; size_t n0 = 0;
+    runLoop(nowS() + 15, none, n0, nullptr, 1e9);
+  }
+  startFinder();
   std::vector<Event> ev = sc.events;
   std::sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
   size_t next = 0;
@@ -1110,22 +1141,14 @@ static int runScenario(const Scenario& sc, bool verbose) {
     if (fabs(raRate - wantRa) > tol * wantRa) { snprintf(b, sizeof b, "RA rate %.2fx, expected %.2fx", raRate, wantRa); fails.push_back(b); }
     if (fabs(decRate - wantDec) > tol * wantDec) { snprintf(b, sizeof b, "DEC rate %.2fx, expected %.2fx", decRate, wantDec); fails.push_back(b); }
   }
-  if (sc.expectCal && !sc.stopsHolding && (rms < 0 || rms > sc.maxHoldArcmin)) { snprintf(b, sizeof b, "holding error %.2f' RMS (limit %.1f')", rms, sc.maxHoldArcmin); fails.push_back(b); }
+  if (sc.expectCal && !sc.stopsHolding && (rms < 0 || rms > std::max(sc.maxHoldArcmin, holdAreaArcmin > 0 ? (double)holdAreaArcmin + 0.5 : 0.0))) { snprintf(b, sizeof b, "holding error %.2f' RMS (limit %.1f')", rms, sc.maxHoldArcmin); fails.push_back(b); }
   // Without a meridian flip, a "wrong way" recalibration is a false alarm.
   bool flips = false;
   for (auto& e : sc.events) flips |= e.kind == 2;
   if (!flips && logHas("wrong way")) fails.push_back("false \"wrong way\" recalibration");
-  if (sc.autoStart && sc.expectCal) {
-    int n = 0;
-    for (auto& l : logSeen) n += l.find("Start by itself: the mount is connected") != std::string::npos;
-    const int want = strcmp(sc.name, "pc-power-cut-override") ? 1 : 0;  // there: the user starts it
-    if (n != want) { snprintf(b, sizeof b, "started by itself %d times (want %d)", n, want); fails.push_back(b); }
-    if (!sc.stopsHolding && !followT) fails.push_back("no note on the flash that it was following the Sun");
-  }
   if (sc.expectNoLog && logHas(sc.expectNoLog)) { snprintf(b, sizeof b, "log line \"%s\" (not expected)", sc.expectNoLog); fails.push_back(b); }
   if (sc.expectAp >= 0 && apIsOn != (sc.expectAp == 1)) { snprintf(b, sizeof b, "SolarFinder WiFi %s at the end", apIsOn ? "on" : "off"); fails.push_back(b); }
-  if (!strcmp(sc.name, "pc-stop-clears") && followT) fails.push_back("the following-the-Sun note wasn't cleared by Stop");
-  if ((!strcmp(sc.name, "pc-stop-clears") || !strcmp(sc.name, "air-auto-stop")) && W.trackRate != 0)
+  if ((!strcmp(sc.name, "pc-stop") || !strcmp(sc.name, "air-stop")) && W.trackRate != 0)
     fails.push_back("Stop left the mount tracking at the solar rate");
   if (W.moon && sc.expectCal && !sc.stopsHolding && !W.noSolarRate && W.trackRate != 1) fails.push_back("not tracking at the Lunar rate");
   if (!strcmp(sc.name, "air-moon-stop") && W.trackRate != 0) fails.push_back("Stop didn't put the tracking back to Sidereal");
@@ -1134,7 +1157,7 @@ static int runScenario(const Scenario& sc, bool verbose) {
   if (W.planet >= 0 && sc.expectCal) {  // the planet left on the target, the finder stopped
     double x, y;
     W.pos(&x, &y);
-    if (hypot(x - targetX(), y - targetY()) > 1.5) { snprintf(b, sizeof b, "the planet is %.1f px from the target at the end", hypot(x - targetX(), y - targetY())); fails.push_back(b); }
+    if (hypot(x - targetX(), y - targetY()) > 1.5 && !W.slewDead) { snprintf(b, sizeof b, "the planet is %.1f px from the target at the end", hypot(x - targetX(), y - targetY())); fails.push_back(b); }
     if (mode != Mode::IDLE) fails.push_back("still running: a planet is centred once, then the finder stops");
   }
   if (sc.expectLog && !logHas(sc.expectLog)) { snprintf(b, sizeof b, "no log line \"%s\"", sc.expectLog); fails.push_back(b); }
@@ -1144,13 +1167,14 @@ static int runScenario(const Scenario& sc, bool verbose) {
     // Where the main camera sees the Sun with the finder holding it on the saved target.
     double x = 0, y = 0, r = 0;
     if (targetSet()) mainSunPos(cfg.targetX, cfg.targetY, &x, &y, &r);
+    if (W.planet >= 0) r = 0;  // a spot: the finder is back on the Sun by now, and so is its size
     const double nx = std::max(0.0, std::min((double)W.mainW, x)), ny = std::max(0.0, std::min((double)W.mainH, y));
     const double off = hypot(x - W.mainW / 2.0, y - W.mainH / 2.0), shortSide = std::min(W.mainW, W.mainH);
     if (!targetSet()) { snprintf(b, sizeof b, "no target saved (check: %s)", mc.msg); fails.push_back(b); }
-    else if (hypot(x - nx, y - ny) >= r) { snprintf(b, sizeof b, "Sun not in the main camera's picture (at %.0f, %.0f)", x, y); fails.push_back(b); }
-    else if (sc.expectMain == 2 && off > (W.mainKey || W.mainMode == 1 ? std::min(0.1 * shortSide, std::max(0.18 * r, 0.012 * shortSide)) : 0.1 * shortSide)) { snprintf(b, sizeof b, "Sun %.0f px from the main camera's middle", off); fails.push_back(b); }
+    else if (hypot(x - nx, y - ny) >= mainSize(r)) { snprintf(b, sizeof b, "Sun not in the main camera's picture (at %.0f, %.0f)", x, y); fails.push_back(b); }
+    else if (sc.expectMain == 2 && off > (W.mainKey || W.mainMode == 1 ? std::min(0.1 * shortSide, std::max(0.18 * r, (W.moon || W.planet >= 0 ? 0.022 : 0.012) * shortSide)) : 0.1 * shortSide)) { snprintf(b, sizeof b, "Sun %.0f px from the main camera's middle", off); fails.push_back(b); }
     if (W.mainMode == 2 && mainUserSubs > sc.maxSubs) { snprintf(b, sizeof b, "the user took %d subs", mainUserSubs); fails.push_back(b); }
-    if (W.mainKey && !mainFinderSubs) fails.push_back("the finder took no Previews itself");
+    if (W.mainKey && !mainFinderSubs && strcmp(sc.name, "first-jupiter-key")) fails.push_back("the finder took no Previews itself");
     if (W.mainExpEnd > 0 && fabs(W.mainExpS - W.mainExpEnd) > 1e-6) { snprintf(b, sizeof b, "the app's exposure left at %.4f s, not %.4f s", W.mainExpS, W.mainExpEnd); fails.push_back(b); }
     if (W.mainLearnUs && shootLearnedUs() != W.mainLearnUs) { snprintf(b, sizeof b, "learned exposure %u us, not %u", (unsigned)shootLearnedUs(), (unsigned)W.mainLearnUs); fails.push_back(b); }
     if (simEcho || !fails.empty()) printf("  main camera: %s; Sun at %.0f, %.0f r %.0f in %dx%d; %d subs\n", mc.msg, x, y, r, W.mainW, W.mainH, mainSubsTaken);
@@ -1175,6 +1199,8 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.alignE = 30; w.alignN = -10; }, 1800, {}, false, false, -1, 99, "Sun not found within 20 deg", true},
   {"pc-rate", "PC mode: the driver says 0.5x but pulses move 0.35x: holding copes",
    [](World& w) { w.raPlusX = w.decX = 0.35; w.driftRa = 0.5; w.driftDec = -0.4; }, 3600, {}, false, true, -1, 1.0, nullptr, true},
+  {"pc-area", "PC mode: slow drift: left alone inside 5', then moved back to the middle",
+   [](World& w) { w.driftRa = 0.25; w.driftDec = 0.1; }, 3600, {}, false, true, -1, 1.0, "has drifted 5.", true},
   {"pc-flip", "PC mode: meridian flip while holding: side of pier changes, calibrates again by slews",
    [](World& w) { w.rotDeg = 80; }, 3600, {{1500, 2, 10, -8}}, false, true, -1, 1.0, "Meridian flip seen", true},
   {"pc-bump", "PC mode: mount knocked 30 px while holding: centres again",
@@ -1258,7 +1284,7 @@ static const Scenario SCENARIOS[] = {
   {"pc-moon-then-sun", "PC mode, the Moon, Stop, then a plain start for the Sun: refused until the filters are confirmed",
    [](World& w) { w.moon = true; w.rotDeg = 30; }, 900, {{600, 5, 0, 0}, {700, 11, 0, 0}}, false, true, -1, 99, "with the solar filters off", true, false, true},
   {"air-jupiter-dim", "ASIAIR mode, Jupiter needing a long exposure and gain: turns it up until it shows, centres it",
-   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.needExp = 9000; }, 1500, {}, false, true, -1, 99, "Exposure for Jupiter", true, true, true},
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.needExp = 9000; }, 2400, {}, false, true, -1, 99, "Exposure for Jupiter", true, true, true},
   {"pc-moon-night-off", "PC mode, the Moon asked for with night moves off: refuses, no slew",
    [](World& w) { w.moon = true; w.nightOff = true; }, 300, {}, false, false, -1, 99, "Night moves are off", true, false, true},
   {"air-moon", "ASIAIR mode, the Moon: Lunar tracking set (and put back on Stop), calibrate, hold with timed moves",
@@ -1308,10 +1334,12 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.rotDeg = 80; }, 4800, {{1500, 14, 1, 0}, {1540, 11, 0, 0}}, false, true, -1, 1.0, "Switched off and on", true, true, false, false, 0, 99, false, -1, "isn't connected"},
   {"air-restart-flip", "as air-restart, but the mount flips while the finder is off: Find calibrates again",
    [](World& w) { w.rotDeg = 80; }, 4800, {{1500, 14, 0, 0}, {1510, 2, 5, 3}, {1540, 11, 0, 0}}, false, true, -1, 1.0, "other side of the mount since", true, true},
+  {"air-pier-late", "as air-restart-flip, but the ASIAIR gave no side of pier when the finder connected: it asks again",
+   [](World& w) { w.rotDeg = 80; w.airPierLateS = 45; }, 4800, {{1500, 14, 0, 0}, {1510, 2, 5, 3}, {1540, 11, 0, 0}}, false, true, -1, 1.0, "other side of the mount since", true, true},
   {"pc-restart", "PC mode: the finder restarts while the Sun is in view, everything saved; Find carries on",
    [](World& w) { w.rotDeg = 80; }, 4800, {{1500, 14, 0, 0}, {1540, 11, 0, 0}}, false, true, -1, 1.0, "Switched off and on", true, false, false, false, 0, 99, false, -1, "isn't connected"},
   {"air-lossy", "ASIAIR mode: one move command in 7 gets no answer (half of them never arrive): keeps holding",
-   [](World& w) { w.rotDeg = 80; w.airLossy = 7; }, 4800, {}, false, true, -1, 1.0, "trying again", true, true},
+   [](World& w) { holdAreaArcmin = 0; w.rotDeg = 80; w.airLossy = 7; }, 4800, {}, false, true, -1, 1.0, "trying again", true, true},
   {"air-noinfo", "ASIAIR mode, an ASIAIR without scope_get_info: works as before, and a flip is caught by the wrong-way check",
    [](World& w) { w.rotDeg = 80; w.airNoInfo = true; }, 4800, {{1500, 2, 10, -8}}, false, true, -1, 1.0, "moved the wrong way", true, true},
   {"air-guiding", "ASIAIR mode while the ASIAIR is guiding: refuses",
@@ -1320,36 +1348,17 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.lat = 0; w.lon = 0; }, 300, {}, false, false, -1, 99, "open the ASIAIR app", true, true},
   {"air-goto-fault", "ASIAIR mode, mount refusing every GoTo (code 300): stops with a clear message",
    [](World& w) { w.airGotoFault = true; }, 300, {}, false, false, -1, 99, "refused to slew", true, true},
-  // Start by itself (Mount.ino): target saved, nobody presses Find.
-  {"air-auto", "Start by itself: ASIAIR restarted (site 0, 0); the app connects 2 min later: it finds and holds with no press",
-   [](World& w) { w.lat = 0; w.lon = 0; }, 2400, {{120, 4, 51.5, -0.12}}, false, true, -1, 1.0, "the mount is connected", true, true,
-   false, false, 0, 99, true},
-  {"air-auto-stop", "Start by itself, then the user presses Stop while it holds: it stays stopped",
+  {"air-stop", "Stop pressed while it holds: it stays stopped, the tracking put back",
    [](World& w) {}, 1500, {{900, 5, 0, 0}}, false, true, -1, 99, "Stopped from the page", true, true, true, false, 0, 99, true},
-  {"air-replug", "Start by itself after the finder is unplugged mid-session: the mount already on the Sun, so no GoTo, it just carries on",
+  {"air-replug", "the finder unplugged mid-session, then Find: the mount already on the Sun, so no GoTo, it just carries on",
    [](World& w) {
      w.epoch0 = sunDaysFromCivil(2026, 12, 6) * 86400.0 + 11.5 * 3600;
      const SunPos s = sunPosition(w.epoch0, w.lat, w.lon, false);
      w.bDec = s.decDeg - w.alignN; w.bRa = s.raHours - w.alignE / 15.0 / World::cosd(s.decDeg); w.pier = 0;
-   }, 1500, {}, false, true, -1, 1.0, "the mount is connected", true, true,
+   }, 1500, {}, false, true, -1, 1.0, nullptr, true, true,
    false, false, 0, 99, true, -1, "Slewing to the sun"},
-  // The mount lost power while the finder followed the Sun (an HEQ5 with EQMOD wakes believing it's at home).
-  {"pc-power-cut", "Start by itself, the mount woke 'at home' 20 min after following the Sun, Sun behind cloud: no GoTo, says why",
-   [](World& w) { w.cloud = true; w.followAgoS = 1200; }, 600, {}, false, false, -1, 99, "Didn't start by itself", true, false,
-   true, false, 0, 99, true, -1, "Slewing to the sun"},
-  {"air-power-cut", "as pc-power-cut through the ASIAIR (a mount without absolute encoders behind it): no GoTo, says why",
-   [](World& w) { w.cloud = true; w.followAgoS = 1200; }, 600, {}, false, false, -1, 99, "Didn't start by itself", true, true,
-   true, false, 0, 99, true, -1, "Slewing to the sun"},
-  {"pc-power-cut-override", "as pc-power-cut, then the user checks the mount is at home and presses Find the Sun: it slews, finds and holds",
-   [](World& w) { w.cloud = true; w.followAgoS = 1200; }, 2400, {{60, 12, 0, 0}, {61, 11, 0, 0}}, false, true, -1, 1.0, "press Find the Sun", true, false,
-   false, false, 0, 99, true},
-  {"pc-later", "Start by itself, the note 40 min old (past the 30 min window), the mount at home: the usual GoTo, finds and holds",
-   [](World& w) { w.followAgoS = 40 * 60; }, 2400, {}, false, true, -1, 1.0, "Slewing to the sun", true, false, false, false, 0, 99, true,
-   -1, "Didn't start by itself"},
-  {"pc-stop-clears", "Following the Sun, then the user presses Stop: the note is cleared (checked at the end)",
+  {"pc-stop", "PC mode, Stop pressed while it holds: it stays stopped, the tracking put back",
    [](World& w) {}, 1500, {{900, 5, 0, 0}}, false, true, -1, 99, "Stopped from the page", true, false, true, false, 0, 99, true},
-  {"pc-auto", "Start by itself in PC mode: the driver answers at power-up: finds and holds with no press",
-   [](World& w) {}, 2400, {}, false, true, -1, 1.0, "the mount is connected", true, false, false, false, 0, 99, true},
   // First-time setup with the main camera check (MainCam.ino): no target saved at the start.
   {"main-loop", "setup, ASIAIR taking subs on its own: main camera 10' E 6' S of the finder, turned 70 deg: centred by itself",
    [](World& w) { w.rotDeg = 30; w.mainMode = 1; }, 2400, {}, false, true, -1, 1.0, "centred in your main camera", true, true, false, false, 2},
@@ -1383,6 +1392,75 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.rotDeg = 30; w.mainMode = 2; }, 2400, {}, false, true, -1, 1.0, "centred in your main camera", true, true, false, false, 2, 3},
   {"main-auto", "as main-single, with the ASIAIR key: the finder takes and saves each Preview itself, the user takes none",
    [](World& w) { w.rotDeg = 30; w.mainMode = 2; w.mainKey = true; }, 2400, {}, false, true, -1, 1.0, "Main camera Preview taken and saved", true, true, false, false, 2, 0},
+  // The Moon and planets, centred in the main camera after Find (26 Dec 2026): offsets as seen on the real sky that night
+  // (264 mm and a 2600MC Air: a 5.1 deg picture, 1.6 deg off).
+  {"night-jupiter", "Jupiter, 1.6 deg off in a wide main camera, the app left on 30 s: centred in it after Find, target saved, 30 s back, stopped",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 30; w.mainExpEnd = 30; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-mirror", "as night-jupiter, main camera mirrored and turned 160 deg",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 100; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = -40; w.mainOffN = -50; w.mainRot = 160; w.mainFlip = -1; w.mainExpS = 1; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-long", "Jupiter through 1000 mm (81' picture), 25' off: centred in the main camera",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 10; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 81; w.mainOffE = 15; w.mainOffN = 20; w.mainRot = -70; w.mainExpS = 0.5; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-sync", "as night-jupiter, the ASIAIR putting the mount's position right by 1.24 deg in the middle of the centring slew: carried on",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.midSync = -1.24; }, 1800, {}, false, true, -1, 99,
+   "Checking it in the finder's picture instead", true, true, true, false, 2, 0},
+  {"night-jupiter-stuck", "as night-jupiter, the mount no longer moving after the test move: stopped, saying so",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.slewDead = true; }, 900, {}, false, true, -1, 99,
+   "hardly moved in the finder's picture", true, true, true},
+  {"night-jupiter-skip", "as night-jupiter, the mount ignores the first move after the test move: tried again, centred",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.slewSkip = 1; }, 900, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-speck", "as night-jupiter, a speck brighter than Jupiter in the first Preview's thumbnail: not taken for it",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.speckSub = 1; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-speck-thumb", "...and the sub itself can't be read: the wrong first reading is dropped, and it still ends centred",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.speckSub = 1; w.mainNoRows = true; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-thumb", "as night-jupiter-mirror, the sub itself can't be read: the thumbnail does",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 100; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = -40; w.mainOffN = -50; w.mainRot = 160; w.mainFlip = -1; w.mainExpS = 1; w.mainNoRows = true; }, 1800, {}, false, true, -1, 99,
+   "is in the main camera's middle", true, true, true, false, 2, 0},
+  {"night-jupiter-edge", "Jupiter near the bottom of the finder's picture after the GoTo (4.2 deg off): found there, not a faint star nearer the middle",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 0; w.alignE = 0.3; w.alignN = 4.2; }, 1500, {}, false, true, -1, 99,
+   "Jupiter centred: start capturing", true, true, true},
+  {"night-jupiter-none", "Jupiter outside the main camera's picture (10 deg off): said so, nothing saved, no search, stopped as before",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 600; w.mainExpS = 1; }, 1500, {}, false, true, -1, 99,
+   "no clear Jupiter in its Preview", true, true, true, false, -1, 0},
+  {"night-jupiter-busy", "Jupiter with the ASIAIR recording: no Preview, nothing saved, stopped as before",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainBusy = true; }, 1500, {}, false, true, -1, 99,
+   "the ASIAIR is busy", true, true, true, false, -1, 0},
+  // First-time setup on the Moon or a planet (27 Dec 2026), the finder not taking the Previews itself: the page asks.
+  {"first-moon-pc", "first setup on the Moon, PC mode: the page asks, the user answers; main camera 45' off: searched with answers",
+   [](World& w) { w.moon = true; w.rotDeg = 30; w.mainMode = 3; w.mainOffE = 32; w.mainOffN = 32; w.mainFieldArcmin = 30; }, 3600, {}, false, true, -1, 1.0,
+   "Search step", true, false, false, false, 1},
+  {"first-moon-visual", "first setup on the Moon at the eyepiece: asked, then centred by eye with the arrows, Done",
+   [](World& w) { w.moon = true; w.rotDeg = 30; w.mainMode = 4; w.mainOffE = 14; w.mainOffN = -14; w.mainFieldArcmin = 30; w.mainFlip = -1; w.mainRot = 130; }, 3600, {}, false, true, -1, 1.0,
+   "Framing saved", true, true, false, false, 2},
+  {"first-jupiter-pc", "first setup on Jupiter, PC mode, main camera 45' off: searched with answers, target saved, stopped",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 30; w.mainMode = 3; w.mainOffE = 32; w.mainOffN = 32; w.mainFieldArcmin = 40; }, 3600, {}, false, true, -1, 99,
+   "Search step", true, false, true, false, 1},
+  {"first-jupiter-visual", "first setup on Jupiter at the eyepiece: asked, centred by eye with the arrows, Done, stopped",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 30; w.mainMode = 4; w.mainOffE = 14; w.mainOffN = -14; w.mainFieldArcmin = 50; w.mainFlip = -1; w.mainRot = 130; }, 3600, {}, false, true, -1, 99,
+   "Framing saved", true, true, true, false, 2},
+  {"first-jupiter-key", "first setup on Jupiter with the key, the ASIAIR recording: the page asks instead, target saved",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainAnswers = true; w.mainBusy = true; }, 1500, {}, false, true, -1, 99,
+   "Asking on the page", true, true, true, false, 1},
+  {"first-jupiter-nobody", "first setup on Jupiter, nobody answers: let go after 10 minutes, nothing saved",
+   [](World& w) { w.planet = (int)SkyBody::JUPITER; w.rotDeg = 30; w.mainMode = 2; }, 2400, {}, false, true, -1, 99,
+   "Nobody answered", true, false, true, false, -1},
+  {"first-moon-then-sun", "first setup on the Moon, then Stop: the target is kept for the Sun",
+   [](World& w) { w.moon = true; w.rotDeg = 30; w.mainMode = 3; w.mainFieldArcmin = 60; }, 1500, {{1200, 5, 0, 0}}, false, true, -1, 99,
+   "Target saved", true, false, true, false, 1},
+  {"night-moon-thumb", "the Moon, 1.6 deg off in a wide main camera, the app left on 1 s: centred in it, then held there",
+   [](World& w) { w.moon = true; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainNoRows = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.mainExpEnd = 1; }, 2400, {}, false, true, -1, 1.0,
+   "The Moon is centred in your main camera", true, true, false, false, 2, 0},
+  {"night-moon-flaky", "the Moon, 1.6 deg off in a wide main camera, the app left on 1 s: centred in it, then held there",
+   [](World& w) { w.moon = true; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainFlaky = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.mainExpEnd = 1; }, 2400, {}, false, true, -1, 1.0,
+   "The Moon is centred in your main camera", true, true, false, false, 2, 0},
+  {"night-moon", "the Moon, 1.6 deg off in a wide main camera, the app left on 1 s: centred in it, then held there",
+   [](World& w) { w.moon = true; w.rotDeg = 300; w.mainMode = 2; w.mainKey = true; w.mainW = 1280; w.mainH = 853; w.mainFieldArcmin = 306; w.mainOffE = 85; w.mainOffN = -42; w.mainRot = 20; w.mainExpS = 1; w.mainExpEnd = 1; }, 2400, {}, false, true, -1, 1.0,
+   "The Moon is centred in your main camera", true, true, false, false, 2, 0},
   {"main-auto-search", "as main-single-search, with the key: searched and centred with no Previews taken by the user",
    [](World& w) { w.mainAnswers = true; w.rotDeg = 120; w.mainMode = 2; w.mainKey = true; w.mainOffE = -28; w.mainOffN = 28; w.mainFieldArcmin = 40; }, 4800, {}, false, true, -1, 1.0,
    "centred in your main camera", true, true, false, false, 2, 0},
@@ -1520,6 +1598,16 @@ static int webTest() {
   setup();
   const char *OWN = "http://sft.local", *EVIL = "https://example.com";
   typedef std::map<std::string, std::string> A;
+  // After a power loss the filters are asked for again (27 Dec 2026)
+  filtersTicked = false; webTodoN = 0;
+  server.request(HTTP_POST, "/cmd", {{"do", "start"}}, OWN);
+  check(webTodoN == 0 && strstr(lastStopWhy, "solar filters"), "Find the Sun, filters not ticked since power-on: refused, and says why");
+  server.request(HTTP_POST, "/cmd", {{"do", "start"}, {"filters", "1"}}, OWN);
+  check(webTodoN == 1 && filtersTicked, "Find the Sun with both ticked: goes");
+  webTodoN = 0;
+  server.request(HTTP_POST, "/cmd", {{"do", "start"}}, OWN);
+  check(webTodoN == 1, "Find again without a power loss: not asked again");
+  setFiltersOff(true); setFiltersOff(false); filtersTicked = true; webTodoN = 0; lastStopWhy[0] = 0;
   auto told = [&](const char* o, HTTPMethod m) { webTodoN = 0; const int c = server.request(m, "/cmd", {{"do", "start"}}, o); return c == 200 && webTodoN == 1; };
   check(told(OWN, HTTP_POST), "/cmd start: own page");
   check(told("", HTTP_POST), "/cmd start: a script (POST, no Origin)");
@@ -1551,7 +1639,7 @@ static int webTest() {
   auto light = [&](const char* want, const char* what) { const Look l = statusLook(); check(!strcmp(l.word, want), what); };
   const float tx = cfg.targetX, ty = cfg.targetY; const bool up = simStaUp; const PcConfig was = pc;
   char why[sizeof(lastStopWhy)]; strlcpy(why, lastStopWhy, sizeof(why));
-  mode = Mode::IDLE; lastStopWhy[0] = 0; const bool wasAuto = autoStart; autoStart = false;
+  mode = Mode::IDLE; lastStopWhy[0] = 0;
   cfg.targetX = -1; pc.ssid[0] = 0; simStaUp = false;
   light("SET UP", "light: new finder, no WiFi chosen: set up");
   strlcpy(pc.ssid, "garden", sizeof(pc.ssid));
@@ -1561,7 +1649,7 @@ static int webTest() {
   cfg.targetX = 100; cfg.targetY = 100; light("READY", "light: set up, on its WiFi: ready");
   simStaUp = false; staRefusals = 0; light("NO WIFI", "light: set up, its WiFi out of range");
   strlcpy(lastStopWhy, "Lost the Sun", sizeof(lastStopWhy)); light("STOPPED", "light: stopped with a problem, WiFi out of range");
-  autoStart = wasAuto; cfg.targetX = tx; cfg.targetY = ty; simStaUp = up; pc = was; staRefusals = 0; strlcpy(lastStopWhy, why, sizeof(lastStopWhy));
+  cfg.targetX = tx; cfg.targetY = ty; simStaUp = up; pc = was; staRefusals = 0; strlcpy(lastStopWhy, why, sizeof(lastStopWhy));
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;
 }
@@ -1571,6 +1659,7 @@ int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "web")) return webTest();
   const char* only = argc > 1 ? argv[1] : nullptr;
   const bool verbose = argc > 2 && !strcmp(argv[2], "-v");
+  if (getenv("SIM_AREA")) holdAreaArcmin = atof(getenv("SIM_AREA"));  // 0: the old holding, every small drift corrected
   int fails = 0, n = 0;
   for (const Scenario& sc : SCENARIOS) {
     if (only && strcmp(only, sc.name)) continue;

@@ -1,14 +1,14 @@
-# Solar Finder & Tracker (SFT)
+# SFT: Solar system Finder & Tracker
 
-A small camera on your scope that finds the Sun, centres it in your main camera and keeps it there all
-session. It steers your GoTo mount over Wi-Fi, through the ASIAIR, an INDI rig (StellarMate, Astroberry,
+A small camera on your scope that finds the Sun, the Moon or a planet and centres it in
+your main camera. It steers your GoTo mount over Wi-Fi, through the ASIAIR, an INDI rig (StellarMate, Astroberry,
 Ekos) or the ASCOM driver on a Windows PC, and runs from its own page in your phone's browser.
 
 **Project page, build guide and user guide: https://astroimagingtools.com/solar-finder-tracker/**
 (the firmware installs from the build guide in Chrome or Edge, with no Arduino IDE).
 
-> **Sun safety.** Keep certified ISO 12312-2 solar film over the front of the finder's lens at all times,
-> and a proper solar filter on the main scope. Never look at the Sun through the rig. The finder only
+> **Sun safety.** Keep certified ISO 12312-2 solar film over the front of the finder's lens and a proper solar filter
+> on the main scope whenever the Sun is up. Take them off only for the Moon and planets, after the Sun has set. Never look at the Sun through the rig. The finder only
 > steers the mount: it doesn't make anything safe to look through.
 
 ## What's here
@@ -16,8 +16,7 @@ Ekos) or the ASCOM driver on a Windows PC, and runs from its own page in your ph
 |---|---|
 | `SolarFinder/` | The firmware (Arduino, ESP32-S3 camera board with PSRAM). Notes: [SolarFinder/README.md](SolarFinder/README.md) |
 | `cad/print/` | The printed case: STL files, print notes, the film fitting and a 3D view (CC BY-NC 4.0) |
-| `tools/sim/` | Runs the firmware on a computer against a pretend mount, camera and Sun: 115 scenarios |
-| `tools/voice/` | The optional voice: phrases, the microSD files and how they're made |
+| `tools/sim/` | Runs the firmware on a computer against a pretend mount, camera and Sun: 133 scenarios |
 | `tools/` | Pretend ASIAIR and Alpaca servers, mount and protocol checks, the page preview, the release build |
 | `docs/` | Notes on the mount routes: [mount-modes.md](docs/mount-modes.md), [pc-setup.md](docs/pc-setup.md), [indi-mode.md](docs/indi-mode.md) |
 
@@ -38,25 +37,23 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.6, an early release. New in 0.9.6: the slow or stuck page over Wi-Fi is fixed, commands sent by other
-websites are ignored, and the code for screens, a knob, a buzzer and ST-4 relays is gone (0.9.5 is the last version
-with it). Code for the Moon and planets is in the source but switched off (`NIGHT_TEST` in `Config.h`).
+Version 0.9.7, an early release. New in 0.9.7: the Moon and planets, the solar filters confirmed after every power loss,
+and a simpler page. The optional voice and *Start by itself* are gone (0.9.5 is the last release with them).
 
-Works with a ZWO AM3N through an ASIAIR.
+Works with a ZWO AM3N through an ASIAIR, on the Sun, the Moon, Jupiter and Mars.
 
 Not tested yet:
-- the new page and those fixes on the real Sun (they pass the simulator);
 - the PC (ASCOM) and INDI routes on a real mount (they work with simulators);
-- alt-az mounts, and a meridian flip, on a real mount;
-- the Moon and planets on the sky.
+- alt-az mounts, and a meridian flip while it's holding;
+- Venus and Saturn, and first-time setup on the Moon or a planet;
+- close-up planet imaging through a long scope;
+- pressing Stop while the ASIAIR is taking a Preview.
 
 Feedback: the form on the project page.
 
 ## Licences
 - Firmware and tools: MIT ([LICENSE](LICENSE)).
 - The printed case (`cad/print/`): CC BY-NC 4.0 ([cad/print/LICENSE.txt](cad/print/LICENSE.txt)).
-- The spoken phrases (`tools/voice/sd/mp3/`): Piper's "alba" voice, CC BY 4.0, credit in
-  [tools/voice/README-SD.txt](tools/voice/README-SD.txt).
 - Parts by others built into the firmware and used by the 3D view: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Not made by or connected with ZWO, ASCOM, INDI or the N.I.N.A. project. The ASIAIR's Preview and Save

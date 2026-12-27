@@ -58,6 +58,13 @@ void nightExposureEnd() {
   cfg.aec = dayAec; cfg.gain = dayGain;
   applyExposure();
 }
+// A planet's run ends once it's centred, but the page goes on showing it: its exposure stays a while (27 Dec 2026: a black
+// picture under "Jupiter is centred").
+static uint32_t nightViewAt = 0;
+bool nightView() { return nightViewAt != 0; }
+void nightViewKeep() { nightViewAt = max(1UL, (unsigned long)millis()); }
+void nightViewEnd() { if (!nightViewAt) return; nightViewAt = 0; nightExposureEnd(); }
+void nightViewUpdate() { if (nightViewAt && millis() - nightViewAt > 1200000UL) nightViewEnd(); }
 // Nothing found: look longer (then with more gain). False when there is no more to give.
 bool nightExposeMore() {
   if (cfg.aec >= NIGHT_MAX_AEC && cfg.gain >= NIGHT_MAX_GAIN) return false;

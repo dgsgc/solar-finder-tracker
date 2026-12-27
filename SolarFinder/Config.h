@@ -6,9 +6,12 @@
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.6"  // the release number (tools/build_release.sh); 0.x until the first sale
-// The Moon and planets: not tested yet on the sky, so they are off. NIGHT_TEST 1 shows them on
-// the page. Never use them with the solar film off while the Sun is up.
+#define FW_VERSION "0.9.7"  // the release number (tools/build_release.sh); 0.x until the first sale
+// The Moon and planets: on since 0.9.7. 0 hides them on the page and refuses planets.
+#ifndef MOON_PLANETS
+#define MOON_PLANETS 1
+#endif
+// The night camera bench commands (NightBench.ino): never in a release (tools/build_release.sh sets 0).
 #ifndef NIGHT_TEST
 #define NIGHT_TEST 0
 #endif
@@ -63,6 +66,11 @@ constexpr uint32_t PREVIEW_EVERY_MS = 150;     // idle frame interval for the li
 constexpr float    STILL_PX        = 1.5f;     // the sun counts as still while it stays this close...
 constexpr uint32_t STILL_MS        = 3000;     // ...for this long: the mount has stopped, take over
 constexpr uint32_t WAIT_TIMEOUT_MS = 600000;   // give up waiting for the sun after 10 min
+// Once centred, the mount's own tracking does the work (owner, 27 Dec 2026): it's only moved back to the middle when
+// the Sun or Moon has left this area, in HOLD_OUT_READS readings in a row. Partly covered by branches, its measured
+// middle wanders by up to 3', so then the area is twice as big. The Sun is about 32' across.
+constexpr float    HOLD_AREA_ARCMIN = 5.0f;
+constexpr int      HOLD_OUT_READS   = 4;
 constexpr float    JUMP_PX         = 10.0f;    // a move this much bigger than our own pulses = someone slewed
 
 // ---------------- PC mode (ASCOM Alpaca) ----------------

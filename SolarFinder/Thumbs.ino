@@ -16,11 +16,23 @@
 #ifndef SFT_SIM
 #include "SmbMini.h"
 #include "FitsRows.h"
+#include "MoonLimb.h"
 #endif
 
 constexpr uint32_t TH_POLL_MS = 3000;
 constexpr int TH_MAX_W = 400, TH_MAX_H = 300;  // bigger than any ASIAIR thumbnail seen
 
+static volatile bool thNight = false;       // the Moon or a planet: the thumbnail itself, not rows of the sub
+static volatile bool thPlanet = false;      // ...a planet: found in the sub's own pixels (fitsSpot)
+static int thSpot = -1;                     // 1 found (thSx, thSy: thumbnail cells), 0 none there, -1 not read (under thMux)
+static float thSx = 0, thSy = 0, thSr = 0;
+// The patch of the sub with the Moon in it (thSpot 2). Its limb is fitted by the main loop, in thumbTake(): fitMoonLimb keeps its
+// work in one place, and the finder's own frames use it too.
+constexpr int TH_PATCH = 72;
+static uint8_t thPatch[TH_PATCH * TH_PATCH];
+static char thWhy[80] = "";       // how reading the Moon's patch went, if it needed more than one go
+static float thPatchYx = 1;  // thumbnail cells down for one across, for a square of the sub
+static volatile uint32_t thTookMs = 0;      // the last sub: from looking for it to done
 static volatile bool thWant = false;        // the check wants thumbnails
 static IPAddress thIp;
 static uint16_t* thPic = nullptr;           // the newest sub, small, for the check (under thMux)
@@ -48,6 +60,10 @@ static bool thList(uint64_t* mtime, char* path, size_t n) { return simThumbNewes
 bool simThumbRows(uint16_t* out);
 static bool thRead(const char*, uint8_t* gray, int* w, int* h) { return simThumbRead(gray, w, h); }
 static bool thRows(const char*, uint16_t* out, int, int) { return simThumbRows(out); }
+int simThumbSpot(float* x, float* y);
+static int thSpotRead(const char*, const uint8_t*, int, int, float* x, float* y) { return simThumbSpot(x, y); }
+int simThumbMoon(float* x, float* y, float* r);
+static int thMoonRead(const char*, const uint8_t*, int, int, float* x, float* y, float* r) { return simThumbMoon(x, y, r); }
 static void thClose() {}
 #else
 struct ThWifiIo : SmbIo {
@@ -153,6 +169,79 @@ static bool thRows(const char* thumb, uint16_t* out, int w, int h) {
   }
   return false;
 }
+// A planet's place in the sub, in the thumbnail's cells: each bright spot of the thumbnail is looked for in the sub's own
+// pixels, and the one with the most light is the planet. 1 found, 0 none, -1 not read (in time).
+static int thSpotRead(const char* thumb, const uint8_t* gray, int w, int h, float* x, float* y) {
+  char path[200]; strlcpy(path, thumb, sizeof path);
+  char* e = strstr(path, "_thn.jpg");
+  if (!e) return -1;
+  strcpy(e, ".fit");
+  float xs[5], ys[5];
+  const int n = thumbSpots(gray, w, h, xs, ys, 5);
+  if (!n) return 0;
+  const uint32_t t0 = millis();
+  for (int k = 0; k < 2; k++) {
+    if (k) { delay(700); if (!thEnsureOpen()) return -1; }
+    uint8_t fid[16]; uint64_t size = 0;
+    if (!thSmb->openFile(path, fid, &size)) { if (thSmb->err()[0]) thClose(); continue; }
+    long got = 0;
+    while (got < 5 * 2880) { const long g = thSmb->readAt(fid, got, thJpg + got, 5 * 2880 - got); if (g <= 0) break; got += g; }
+    const FitsHead f = fitsHead(thJpg, got > 0 ? got : 0);
+    bool ok = f.ok && f.bits == 16 && size >= (uint64_t)f.data + (uint64_t)f.w * f.h * 2;
+    double best = 0;
+    for (int i = 0; i < n && ok && best < 5e5 && millis() - t0 < 15000; i++) {
+      float px = 0, py = 0;
+      const double l = fitsSpotAt(*thSmb, fid, f, xs[i], ys[i], w, h, thJpg, TH_JPG, &px, &py, &ok);
+      if (ok && l > best) { best = l; *x = px * w / f.w; *y = py * h / f.h; }
+    }
+    if (ok) thSmb->closeFile(fid); else if (thSmb->err()[0]) thClose();
+    if (best > 0) return 1;
+    if (ok) return millis() - t0 < 15000 ? 0 : -1;
+  }
+  return -1;
+}
+// The whole Moon in the sub: 2 with thPatch filled from the sub's own pixels round where the thumbnail is lit (x, y its
+// corner and r one of its cells, thumbnail cells), -1 not all of it in the picture (then the thumbnail itself is used),
+// -2 it couldn't be read (then another Preview is taken). In the thumbnail it is burnt out and its edge smeared: its centre
+// came out 6 cells wrong (27 Dec 2026).
+static int thMoonRead(const char* thumb, const uint8_t* gray, int w, int h, float* x, float* y, float* r) {
+  char path[200]; strlcpy(path, thumb, sizeof path);
+  char* e = strstr(path, "_thn.jpg");
+  int x0, y0, x1, y1;
+  if (!e || !thumbLit(gray, w, h, &x0, &y0, &x1, &y1)) return -1;
+  if (x0 < 3 || y0 < 3 || x1 > w - 4 || y1 > h - 4 || x1 - x0 < 4 || y1 - y0 < 4) return -1;  // not all of it in the picture, or a speck
+  strcpy(e, ".fit");
+  constexpr int N = TH_PATCH;
+  int res = -2, next = 0, sky = -1, tries = 0;
+  char why[40] = "";
+  const uint32_t t0 = millis();
+  // The garden's Wi-Fi can stall for seconds: connect again and carry on from the same row.
+  for (int k = 0; k < 8 && res < 0 && millis() - t0 < 40000; k++) {
+    tries = k + 1;
+    if (k) { delay(700); if (!thEnsureOpen()) { strlcpy(why, thSmb->err(), sizeof why); continue; } }
+    uint8_t fid[16]; uint64_t size = 0;
+    if (!thSmb->openFile(path, fid, &size)) { strlcpy(why, thSmb->err()[0] ? thSmb->err() : "not there", sizeof why); if (thSmb->err()[0]) thClose(); continue; }
+    long got = 0;
+    while (got < 5 * 2880) { const long g = thSmb->readAt(fid, got, thJpg + got, 5 * 2880 - got); if (g <= 0) break; got += g; }
+    const FitsHead f = fitsHead(thJpg, got > 0 ? got : 0);
+    if (f.ok && f.bits == 16 && size >= (uint64_t)f.data + (uint64_t)f.w * f.h * 2) {
+      const float cx = 0.5f * (x0 + x1 + 1) * THUMB_X * f.w / w, cy = 0.5f * (y0 + y1 + 1) * THUMB_Y * f.h / h;
+      const int side = (int)(1.7f * (max(x1 - x0, y1 - y0) + 3) * f.w / w) & ~1;
+      const int px = (int)(cx - side / 2) & ~1, py = (int)(cy - side / 2) & ~1;
+      if (fitsPatch(*thSmb, fid, f, px, py, side, N, thJpg, TH_JPG, thPatch, &next, &sky)) {
+        thSmb->closeFile(fid);
+        *x = (float)px * w / f.w; *y = (float)py * h / f.h; *r = (float)side / N * w / f.w;
+        thPatchYx = ((float)h / f.h) / ((float)w / f.w);
+        res = 2;
+        break;
+      }
+    }
+    strlcpy(why, thSmb->err()[0] ? thSmb->err() : "not all of it saved yet", sizeof why);
+    if (thSmb->err()[0]) thClose(); else thSmb->closeFile(fid);
+  }
+  if (tries > 1) snprintf(thWhy, sizeof thWhy, "%d goes, row %d of %d, last: %s", tries, next, N, why);
+  return res;
+}
 #endif
 
 // One look: is there a thumbnail newer than the last one? If so, read it and hand it to the check.
@@ -165,12 +254,16 @@ static void thStep(uint8_t* work, uint16_t* pic) {
   if (!path[0] || mt <= thBase) { thBaseAt = t0; return; }
   int w = 0, h = 0;
   if (!thRead(path, work, &w, &h)) return;
-  const bool raw = thRows(path, pic, w, h);
+  const bool raw = !thNight && thRows(path, pic, w, h);
+  float sx = 0, sy = 0, sr = 1;
+  const int spot = !thNight ? -1 : thPlanet ? thSpotRead(path, work, w, h, &sx, &sy) : thMoonRead(path, work, w, h, &sx, &sy, &sr);
+  thTookMs = millis() - t0;
   if (!raw) for (int i = 0; i < w * h; i++) pic[i] = (uint16_t)work[i] << 8;
   const uint32_t ask = thBaseAt;  // it wasn't there at the last look
   thBase = mt; thBaseAt = t0;
   if (thMux) xSemaphoreTake(thMux, portMAX_DELAY);
   memcpy(thPic, pic, (size_t)w * h * 2);
+  thSpot = spot; thSx = sx; thSy = sy; thSr = sr;
   thRaw = raw; thW = w; thH = h; thAskMs = ask; thNew = true;
   const char* s = strrchr(path, '\\');
   strlcpy(thName, s ? s + 1 : path, sizeof thName);
@@ -233,16 +326,26 @@ void thumbWatch(bool on, IPAddress ip) {
 }
 
 // A new sub, if one has come: copied into the grid (16-bit levels). raw: real pixel values. askMs: see above.
-bool thumbTake(MainGrid& g, int* w, int* h, uint32_t* askMs, bool* raw) {
+bool thumbTake(MainGrid& g, int* w, int* h, uint32_t* askMs, bool* raw, int* spot, float* sx, float* sy, float* sr) {
   if (!thNew) return false;
   if (thMux) xSemaphoreTake(thMux, portMAX_DELAY);
-  bool ok = g.begin(thW, thH);
+  bool ok = g.begin(thW, thH, thNight ? MV_NIGHT_GRID : MV_GRID);
   if (ok) for (int i = 0; i < thW * thH; i++) g.add(thPic[i]);
-  *w = thW; *h = thH; *askMs = thAskMs; *raw = thRaw;
+  *w = thW; *h = thH; *askMs = thAskMs; *raw = thRaw; *spot = thSpot; *sx = thSx; *sy = thSy; *sr = thSr;
+  if (thSpot == 2) {
+    const MoonLimbResult m = fitMoonLimb(thPatch, TH_PATCH, TH_PATCH, 0);
+    const bool good = m.found && m.r > 0.15f * TH_PATCH && m.r < 0.45f * TH_PATCH;
+    *spot = good ? 1 : -2;
+    if (good) { *sx = thSx + m.x * thSr; *sy = thSy + m.y * thSr * thPatchYx; *sr = m.r * thSr; }
+  }
   thNew = false;
   if (thMux) xSemaphoreGive(thMux);
   return ok;
 }
+
+const char* thumbWhy() { static char s[80]; strlcpy(s, thWhy, sizeof s); thWhy[0] = 0; return s; }
+float thumbTookS() { return thTookMs / 1000.0f; }
+void thumbNight(bool on, bool planet) { thNight = on; thPlanet = planet; }
 
 // The finder has just started holding at a new place: look straight away, so a sub saved from now on counts.
 void thumbLookNow() { thLastPoll = 0; }

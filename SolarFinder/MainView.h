@@ -14,7 +14,7 @@ struct MainGrid {
   int x = 0, y = 0;        // the next pixel
   int col = 0, colIn = 0;  // its cell column, and how far into it
   uint32_t* rowp = nullptr;
-  bool begin(int w, int h);  // false: out of memory
+  bool begin(int w, int h, int maxCells = MV_GRID);  // false: out of memory
   void end();
   inline void add(uint16_t v) {
     if (y >= h) return;
@@ -62,4 +62,8 @@ MainView mainAnalyse(const MainGrid& g, float darkRef, float bright = 0);
 constexpr float MV_RAW_SUN = 3000;  // 2600MC Air: bias frames 500, flats 33000, sky beside the Sun 530 (22 Dec 2026)
 constexpr float MV_RAW_SKY = 1500;
 MainView mainAnalyseSub(const MainGrid& g, bool raw);
+// At night, on the ASIAIR's thumbnail (a planet is too small for the few rows of the sub that are read): the Moon by its
+// lit edge, or a planet as the brightest small spot. DISC with the centre, or DARK if there's nothing clear.
+constexpr int MV_NIGHT_GRID = 400;  // the thumbnail as it is: no cells
+MainView mainAnalyseNight(const MainGrid& g, bool planet);
 const char* mainKindName(MainKind k);

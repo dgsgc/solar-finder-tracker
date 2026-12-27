@@ -93,6 +93,7 @@ class String {
   bool endsWith(const char* p) const { const size_t n = strlen(p); return s.size() >= n && s.compare(s.size() - n, n, p) == 0; }
   int indexOf(char c) const { auto i = s.find(c); return i == std::string::npos ? -1 : (int)i; }
   String substring(int a, int b = -1) const { return String(s.substr(a, b < 0 ? std::string::npos : b - a)); }
+  void replace(const String& a, const String& b) { for (size_t i = 0; (i = s.find(a.s, i)) != std::string::npos; i += b.s.size()) s.replace(i, a.s.size(), b.s); }
   void trim() { while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back(); while (!s.empty() && isspace((unsigned char)s[0])) s.erase(0, 1); }
 };
 inline String operator+(const String& a, const String& b) { return String(a.s + b.s); }

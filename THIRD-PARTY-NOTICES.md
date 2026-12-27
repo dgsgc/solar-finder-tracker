@@ -22,6 +22,4 @@ repository's source (see `SolarFinder/README.md` and `tools/build_release.sh`).
 ## Other content
 - Star positions: Yale Bright Star Catalogue, 5th revised edition (Hoffleit & Warren 1991, CDS V/50). Planet and Moon
   series: VSOP87 and ELP-2000/82 in the shortened forms in Meeus, "Astronomical Algorithms".
-- Spoken phrases: Piper's "alba" voice, CC BY 4.0; credit in [tools/voice/README-SD.txt](tools/voice/README-SD.txt).
-  The pilot's "Locked on" uses Piper's "mike" voice (CC0).
 - Printed case: CC BY-NC 4.0 ([cad/print/LICENSE.txt](cad/print/LICENSE.txt)).

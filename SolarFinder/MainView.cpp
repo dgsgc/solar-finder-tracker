@@ -1,5 +1,6 @@
 // What a sub from the main camera shows (MainView.h).
 #include "MainView.h"
+#include "MoonLimb.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -10,12 +11,12 @@
 // NOT YET CHECKED ON A REAL ASIAIR: confirm with real subs.
 constexpr float MV_BRIGHT = 6000;
 
-bool MainGrid::begin(int w_, int h_) {
+bool MainGrid::begin(int w_, int h_, int maxCells) {
   end();
   if (w_ <= 0 || h_ <= 0) return false;
   w = w_; h = h_;
   const int big = w > h ? w : h;
-  bs = (big + MV_GRID - 1) / MV_GRID;
+  bs = (big + maxCells - 1) / maxCells;
   if (bs < 1) bs = 1;
   gw = (w + bs - 1) / bs; gh = (h + bs - 1) / bs;
   sum = (uint32_t*)calloc((size_t)gw * gh, sizeof(uint32_t));
@@ -306,5 +307,73 @@ MainView mainAnalyseSub(const MainGrid& g, bool raw) {
     v.kind = MainKind::DARK; v.why = raw ? "no Sun in the picture" : "no clear Sun in the picture";
   }
   free(m);
+  return v;
+}
+
+// ---------------- Night: the Moon or a planet on the ASIAIR's thumbnail ----------------
+MainView mainAnalyseNight(const MainGrid& g, bool planet) {
+  MainView v;
+  const int gw = g.gw, gh = g.gh, n = gw * gh;
+  if (!g.sum || n < 100) { v.why = "no picture"; return v; }
+  uint8_t* m = (uint8_t*)malloc(n);
+  if (!m) { v.why = "out of memory"; return v; }
+  uint32_t h[256] = {0};
+  for (int j = 0; j < gh; j++)
+    for (int i = 0; i < gw; i++) { const int q = std::min(255, (int)(g.cell(i, j) / 256)); m[j * gw + i] = (uint8_t)q; h[q]++; }
+  auto pct = [&](float p) { uint32_t a = 0, k = (uint32_t)(p * n); int q = 0; for (; q < 255; q++) { a += h[q]; if (a > k) break; } return q; };
+  const int med = pct(0.5f), sig = std::max(1, pct(0.84f) - med);
+  v.lo = pct(0.05f) * 256; v.med = med * 256; v.hi = pct(0.999f) * 256;
+  v.kind = MainKind::DARK;
+  if (!planet) {
+    v.why = "no clear Moon in the picture";
+    const MoonLimbResult r = fitMoonLimb(m, gw, gh, 0);
+    free(m);
+    if (r.found && r.r >= 3 && r.r < 2 * gw) {
+      v.cx = r.x * g.bs; v.cy = r.y * g.bs; v.r = r.r * g.bs;
+      const bool whole = r.x - r.r > 1 && r.y - r.r > 1 && r.x + r.r < gw - 2 && r.y + r.r < gh - 2;
+      v.kind = whole ? MainKind::DISC : MainKind::PARTIAL;
+      v.edgePts = r.limbPoints;
+      v.why = whole ? "the whole Moon is in the picture" : "part of the Moon is in the picture; its edge gives the centre";
+      return v;
+    }
+    MainView e = mainAnalyseSub(g, false);
+    if (e.edge) { e.why = "the Moon's edge is in the picture"; return e; }
+    return v;
+  }
+  v.why = "no clear planet in the picture";
+  // The brightest small spot: groups of cells well above the sky, by their total light. A long trail, or anything
+  // bigger than 4% of the picture (the Moon's glow, cloud), isn't one.
+  const int t = std::min(250, med + std::max(40, 6 * sig));
+  int* st = (int*)malloc(sizeof(int) * n);
+  float best = 0;
+  if (st) {
+    for (int s = 0; s < n; s++) {
+      if (m[s] < t) continue;
+      int k = 0, area = 0, x0 = gw, x1 = 0, y0 = gh, y1 = 0;
+      double wx = 0, wy = 0, ws = 0;
+      st[k++] = s;
+      m[s] = 0;
+      while (k) {
+        const int c = st[--k], x = c % gw, y = c / gw;
+        const float q = g.cell(x, y) / 256 - med;
+        area++; wx += q * (x + 0.5); wy += q * (y + 0.5); ws += q;
+        x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+        for (int dy = -1; dy <= 1; dy++)
+          for (int dx = -1; dx <= 1; dx++) {
+            const int a = x + dx, b = y + dy;
+            if (a < 0 || b < 0 || a >= gw || b >= gh || m[b * gw + a] < t) continue;
+            m[b * gw + a] = 0;
+            st[k++] = b * gw + a;
+          }
+      }
+      const int longer = std::max(x1 - x0, y1 - y0) + 1, shorter = std::min(x1 - x0, y1 - y0) + 1;
+      if (area > 0.04f * n || longer > 4 * shorter + 2) continue;
+      if (area < 4 || ws < 300) continue;  // noise is single cells (a real 10 ms picture, 26 Dec 2026); Jupiter at 0.1 s: 8 cells
+      if (ws > best) { best = (float)ws; v.cx = (float)(wx / ws) * g.bs; v.cy = (float)(wy / ws) * g.bs; v.r = sqrtf(area / (float)M_PI) * g.bs; v.sunCells = area; }
+    }
+    free(st);
+  }
+  free(m);
+  if (best > 0) { v.kind = MainKind::DISC; v.why = "a planet-like spot is in the picture"; }
   return v;
 }

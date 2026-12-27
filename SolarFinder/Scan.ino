@@ -47,7 +47,7 @@ static void wifiScanCheck() {
   int idx[64], m = 0;
   for (int i = 0; i < n && m < 64; i++) {
     const String s = WiFi.SSID(i);
-    if (!s.length() || s == AP_SSID) continue;
+    if (!s.length() || s.startsWith(AP_SSID)) continue;
     int j = 0;
     for (; j < m; j++) if (WiFi.SSID(idx[j]) == s) break;
     if (j < m) { if (WiFi.RSSI(i) > WiFi.RSSI(idx[j])) idx[j] = i; continue; }

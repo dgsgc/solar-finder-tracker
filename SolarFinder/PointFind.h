@@ -34,7 +34,7 @@ struct PointFindResult {
   const char* reason = "";
 };
 
-// Window: centre (cx, cy), half-size radius (up to 160 px), clipped to the frame. starXY: nStars pairs of predicted
+// Window: centre (cx, cy), half-size radius (up to 400 px: the whole frame), clipped to the frame. starXY: nStars pairs of predicted
 // star positions (may be null); a point within starTolPx of one is taken as that star. maxArea: bigger groups are
 // glows, not points.
 PointFindResult findPoint(const uint8_t* img, int w, int h, float cx, float cy, int radius, const float* starXY = nullptr,

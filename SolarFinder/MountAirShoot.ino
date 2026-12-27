@@ -44,6 +44,12 @@ static char shFile[96] = "";
 static uint32_t shLearnUs = 0;  // learned from a saved Preview that showed the Sun (prefs "shexp"); 0 none
 static uint32_t shOrigUs = 0;   // the user's exposure, to put back after a shot at the learned one; 0 none
 static bool shAtDefault = false;  // the last shot used SHOOT_DEFAULT_US
+// The Moon or a planet (26 Dec 2026): the app's exposure if it suits, else one that does; nothing is learned for the Sun.
+static uint32_t shMaxUs = SHOOT_MAX_EXP_US;  // this shot's longest
+static void shNightRange(uint32_t* lo, uint32_t* hi, uint32_t* use) {
+  if (findBody == SkyBody::MOON) { *lo = 200; *hi = 20000; *use = 3000; }
+  else { *lo = 200000; *hi = 2000000; *use = 1000000; }
+}
 static bool shNoDefault = false;  // a Preview at the default showed no Sun: don't use it again this session
 
 void loadAirKey() {
@@ -56,7 +62,7 @@ uint32_t shootLearnedUs() { return shLearnUs; }
 static void shSaveLearn(uint32_t us) { shLearnUs = us; prefs.begin("solarfinder", false); prefs.putUInt("shexp", us); prefs.end(); }
 // A saved Preview showed the Sun at this exposure: remembered for when the app is left on a long one.
 void shootLearn(uint32_t us) {
-  if (!us || us > SHOOT_MAX_EXP_US || us == shLearnUs) return;
+  if (!us || us > SHOOT_MAX_EXP_US || us == shLearnUs || findBody != SkyBody::SUN) return;
   shSaveLearn(us);
   logMsg("Sun exposure learned: %.4g s (used when the ASIAIR app is set over 1 s).", us / 1e6);
 }
@@ -155,7 +161,13 @@ bool shootStart() {
   return true;
 }
 
-void shootStop() { if (shSt != ShSt::OFF) { shC.stop(); shSt = ShSt::OFF; } }
+void shootStop() {
+  if (shSt == ShSt::OFF) return;
+  // Stopped part way through: the user's exposure goes back first.
+  if (shOrigUs && shC.connected()) { shSetExp(shOrigUs); delay(150); logMsg("Your exposure (%.4g s) put back.", shOrigUs / 1e6); }
+  shOrigUs = 0;
+  shC.stop(); shSt = ShSt::OFF;
+}
 bool shootLongExp() { return shLong; }
 const char* shootMsg() { return shMsg; }
 
@@ -233,7 +245,21 @@ static void shLine(const char* l) {
       if (code == 318) { shFail("the main camera isn't connected in the ASIAIR app"); return; }
       if (code || !apNumber(l, "exposure", &us) || us < 0) { shFail("the ASIAIR didn't say its exposure (code %d)", (int)code); return; }
       shExpUs = (uint32_t)us;
-      if (shExpUs > SHOOT_MAX_EXP_US && (shLearnUs || !shNoDefault)) {
+      shMaxUs = SHOOT_MAX_EXP_US;
+      if (findBody != SkyBody::SUN) {
+        uint32_t lo, hi, use;
+        shNightRange(&lo, &hi, &use);
+        shMaxUs = hi;
+        if (shExpUs < lo || shExpUs > hi) {
+          logMsg("Main camera Preview: the app is set to %.4g s; using %.4g s for %s (yours is put back after).", shExpUs / 1e6, use / 1e6, bodyThe());
+          shOrigUs = shExpUs;
+          shExpUs = use;
+          shSetExp(use);
+          shTo(ShSt::SETEXP);
+          return;
+        }
+      }
+      if (shExpUs > shMaxUs && (shLearnUs || !shNoDefault)) {
         shAtDefault = !shLearnUs;
         if (shAtDefault) logMsg("Main camera Preview: the app is set to %.4g s; using the starting exposure, %.4g s (yours is put back after).", shExpUs / 1e6, SHOOT_DEFAULT_US / 1e6);
         else logMsg("Main camera Preview: the app is set to %.4g s; using %.4g s from the last Preview that showed the Sun (yours is put back after).", shExpUs / 1e6, shLearnUs / 1e6);
@@ -243,7 +269,7 @@ static void shLine(const char* l) {
         shTo(ShSt::SETEXP);
         return;
       }
-      if (shExpUs > SHOOT_MAX_EXP_US) {
+      if (shExpUs > shMaxUs) {
         shLong = true;
         if (shExpUs >= 10000000) shFail("Your Preview exposure is %lu s: too long for the Sun. Set a short one in the ASIAIR app (under 1 s), then take a Preview and press Save.", (unsigned long)(shExpUs / 1000000));
         else shFail("Your Preview exposure is %.1f s: too long for the Sun. Set a short one in the ASIAIR app (under 1 s), then take a Preview and press Save.", shExpUs / 1e6);
@@ -270,7 +296,7 @@ static void shLine(const char* l) {
       apString(l, "state", st, sizeof(st));
       if (!strcmp(st, "start")) {
         double us = 0;
-        if (apNumber(l, "exp_us", &us) && us > SHOOT_MAX_EXP_US) {  // in case the exposure changed meanwhile
+        if (apNumber(l, "exp_us", &us) && us > shMaxUs) {  // in case the exposure changed meanwhile
           shSend("stop_exposure");
           shLong = true;
           shFail("Your Preview exposure is %.1f s: too long for the Sun. Set a short one in the ASIAIR app (under 1 s), then take a Preview and press Save.", us / 1e6);

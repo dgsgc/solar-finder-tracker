@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 CLI="/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"
 FQBN="esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB"
-OUT=docs/install/firmware
+OUT="${OUT_DIR:-docs/install/firmware}"   # OUT_DIR=build/release-x: a release being prepared, the public files left alone
 VER="$(sed -n 's/^#define FW_VERSION "\([^"]*\)".*/\1/p' SolarFinder/Config.h)"
 [ -n "$VER" ] || { echo "FW_VERSION not found"; exit 1; }
 
@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 rm -f "$OUT"/sft-*.bin
 BOOT_APP0="$(ls ~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin | tail -1)"
 o="$WORK/out"; p="$OUT/sft-$VER-esp32s3"
-# NIGHT_TEST=0: the Moon and planets stay out of the release until they are proven (Config.h).
+# NIGHT_TEST=0: the night camera bench commands stay out of the release (Config.h). The Moon and planets are in.
 map="-DNIGHT_TEST=0 -ffile-prefix-map=$HOME=~ -ffile-prefix-map=$WORK=."   # keep this computer's folder names out of the image
 "$CLI" compile --clean --fqbn "$FQBN" --output-dir "$o" \
   --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" "$WORK/SolarFinder" >/dev/null

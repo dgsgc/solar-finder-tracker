@@ -27,6 +27,7 @@
 // NOT YET TRIED ON A REAL ASIAIR.
 
 #include "MainView.h"
+#include "FitsRows.h"
 #if __has_include(<miniz.h>)
 #include <miniz.h>
 #include <esp_wifi.h>
@@ -118,6 +119,8 @@ static void mcPixels(const uint8_t* p, size_t n) {
   if (i < n) { rd.carry = p[i]; rd.haveCarry = true; }
 }
 
+static bool mcBadRead();
+static int mcBadReads = 0;  // Previews of the Moon that couldn't be measured, this wait
 static void mcOnSub();  // a whole new sub has been read
 
 // The pixel data of an image payload (after any ZIP header): raw, or deflated.
@@ -285,13 +288,23 @@ static void mcReadPoll(bool want) {
   thumbWatch(true, airIp());
   strlcpy(mcReadErr, thumbErr(), sizeof(mcReadErr));
   int w = 0, h = 0; uint32_t ask = 0; bool raw = false;
-  if (!thumbTake(mcGrid, &w, &h, &ask, &raw)) return;
+  int spot = -1; float sx = 0, sy = 0, sr = 1;
+  if (!thumbTake(mcGrid, &w, &h, &ask, &raw, &spot, &sx, &sy, &sr)) return;
+  if (spot == -2 && mcBadRead()) return;
   mcRaw = raw;
   mcSubW = w; mcSubH = h; rd.askMs = ask;
   mcSubsRead++;
   if (mcSubW * mcSubH > mcFullW * mcFullH) { mcFullW = mcSubW; mcFullH = mcSubH; }
-  mcView = mainAnalyseSub(mcGrid, raw);
-  logMsg("Main camera: saved sub %s%s.", thumbName(), raw ? "" : " (thumbnail only)");
+  mcView = findBody == SkyBody::SUN ? mainAnalyseSub(mcGrid, raw) : mainAnalyseNight(mcGrid, isPlanet(findBody));
+  if (findBody != SkyBody::SUN && !raw) { mcView.cx *= THUMB_X; mcView.cy *= THUMB_Y; mcView.r *= 0.98f; }  // the thumbnail isn't the whole sub
+  if (findBody != SkyBody::SUN && spot >= 0) {  // found in the sub's own pixels: specks in the thumbnail don't matter
+    mcView = MainView();
+    mcView.kind = spot ? MainKind::DISC : MainKind::DARK;
+    mcView.cx = sx; mcView.cy = sy; mcView.r = sr;
+    mcView.why = !isPlanet(findBody) ? "the whole Moon is in the picture" : spot ? "the planet is in the picture" : "no clear planet in the picture";
+  }
+  logMsg("Main camera: saved sub %s%s, read in %.1f s.", thumbName(), raw || spot >= 0 ? "" : " (thumbnail only)", thumbTookS());
+  if (const char* y = thumbWhy(); y[0]) logMsg("Main camera: reading the sub took %s.", y);
   if (mcView.kind != MainKind::DARK && mcView.kind != MainKind::NONE) shootLearn(expFromName(thumbName()));
   mcOnSub();
 #endif
@@ -376,6 +389,7 @@ struct McRun {
   float step = 0;         // test move (finder px)
   float ofx[MC_MAX_OBS], ofy[MC_MAX_OBS], scx[MC_MAX_OBS], scy[MC_MAX_OBS];  // offset -> Sun's centre in the sub
   int nObs = 0;
+  int healed = 0;         // times an early reading was dropped (a speck taken for the planet)
   float m[4] = {0, 0, 0, 0};  // main-camera px per finder px: [m0 m1; m2 m3]
   bool mOk = false;       // the map is known both ways (or proven by centring), for framing in picture terms
   uint32_t holdAt = 0, askedAt = 0, lastSubAt = 0;
@@ -384,11 +398,13 @@ struct McRun {
   int subsThisWait = 0;
   bool autoArmed = false;
   bool hand = false;      // visual: centring by eye with the arrows
+  bool told = false;      // first-time setup on the Moon or a planet: the user says what the main camera (or eyepiece) shows
   bool bg = false;        // ASIAIR, after the user's Yes: still reading subs, to offer centring
   uint32_t bgSince = 0;
   bool errShown = false;  // the page shows a reading error
   bool quiet = false;     // the check that follows each Find (target already saved): never searches or asks
   bool again = false;     // a look again while holding: if it can't be done now, nothing changes and nobody is bothered
+  bool centred = false;   // seen in the main camera's middle
   bool warn = false;      // ...and couldn't be done: the page says why while holding
   bool offer = false;     // a sub showed the Sun off the middle: the page offers to centre it
   float offR = 0;         // the Sun's radius in that sub (main px)
@@ -423,8 +439,17 @@ bool mcSteering() { return mc.st == McSt::HOLD || mc.st == McSt::SUB || mc.st ==
 float mcTargetX() { return mc.t0x + mc.ox; }
 float mcTargetY() { return mc.t0y + mc.oy; }
 
+// The check's words are the Sun's: on a Moon or planet run they name that instead.
+static void mcBodyWords(char* s, size_t n) {
+  if (findBody == SkyBody::SUN) return;
+  String t(s);
+  t.replace("The Sun", bodyTheUc()); t.replace("the Sun", bodyThe()); t.replace("No Sun", String("No ") + bodyUc()); t.replace("no clear Sun", String("no clear ") + bodyUc());
+  strlcpy(s, t.c_str(), n);
+}
+
 static void mcSay(const char* fmt, ...) {
   va_list a; va_start(a, fmt); vsnprintf(mc.msg, sizeof(mc.msg), fmt, a); va_end(a);
+  mcBodyWords(mc.msg, sizeof(mc.msg));
 }
 
 // Moves the finder's target (the mount follows), keeping the Sun well inside the finder's picture.
@@ -439,11 +464,21 @@ static void mcSetOffset(float x, float y) {
 }
 
 static void mcSucceed(const char* how) {
-  cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
-  saveSettings();
   mc.st = McSt::DONE;
   mcSay("%s", how);
-  logMsg("Main camera check: %s Target saved (%.1f, %.1f).", how, cfg.targetX, cfg.targetY);
+  // At night, never first centred: nothing learned about where the main camera points, so nothing to save.
+  // Nor when centring ran out of tries with it still well off (27 Dec 2026: "near the middle" with Jupiter 60' out).
+  const float off = hypotf(mcView.cx - mcSubW / 2.0f, mcView.cy - mcSubH / 2.0f);
+  if (findBody != SkyBody::SUN && !mc.told && !mc.centred && (!mc.tries || off > 0.1f * min(mcSubW, mcSubH))) {
+    if (mc.tries) mcSay("The Sun is in your main camera's picture, but not in the middle.");
+    mc.ox = mc.oy = 0; centredCount = 0; mc.warn = true;
+    logMsg("Main camera check: %s Target not changed.", mc.msg);
+    mcReadClose();
+    return;
+  }
+  cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
+  saveSettings();
+  logMsg("Main camera check: %s Target saved (%.1f, %.1f).", mc.msg, cfg.targetX, cfg.targetY);
   mcReadClose();
 }
 
@@ -482,6 +517,12 @@ static bool mcFirstAgain = true;
 static bool mcCloseUp = false;   // the last look again saw only part of the Sun: no more of them until the next Find
 static void mcQuietEnd(const char* why) {
   shootStop();
+  if (findBody != SkyBody::SUN && !targetSet() && !mc.phase && mode == Mode::CENTRING) {  // first-time setup: the user can still say
+    mcSay("%s", why);  // names the Moon or planet
+    logMsg("Main camera: the finder couldn't check it itself (%s) Asking on the page.", mc.msg);
+    mcNightAsk();
+    return;
+  }
   if (mc.again && !mc.phase) {
     mc = mcBefore;
     mc.ox = mc.oy = 0;
@@ -493,7 +534,7 @@ static void mcQuietEnd(const char* why) {
   else { mc.st = McSt::DONE; mc.ox = mc.oy = 0; centredCount = 0; mcReadClose(); }
   mc.warn = true;
   mcSay("Main camera not checked: %s", why);
-  logMsg("Main camera check after Find stopped: %s Holding the saved target.", why);
+  logMsg("Main camera check after Find stopped: %s%s", mc.msg + strlen("Main camera not checked: "), findBody == SkyBody::SUN ? " Holding the saved target." : "");
 }
 
 // A Moon or planet run: the main camera check is the Sun's, so nothing of it carries on.
@@ -502,17 +543,43 @@ void mcNightRun() {
   mc = McRun();
 }
 
+// ---------------- The same check for the Moon and planets (owner, 26 Dec 2026) ----------------
+// After each Find, once centred in the finder: a Preview by the finder itself, and the target moved until it's in the main
+// camera's middle. Only with the ASIAIR key, and never a search: if it isn't in the picture, the finder keeps to its target.
+// The Sun, Moon and planets share one target: seen on the sky, they land within 2' of each other in the main camera.
+static bool mcNightWant() { return findBody != SkyBody::SUN && mcAutoOn && mcAutoCan() && !mcFramed; }
+// A planet is let go once centred: not while the check is still to come, or running.
+bool mcNightPending() {
+  return isPlanet(findBody) && ((mc.st == McSt::OFF && mc.autoArmed && (mcNightWant() || !targetSet())) || mc.st == McSt::HOLD ||
+                                mc.st == McSt::SUB || (mc.st == McSt::FRAME && mc.hand));
+}
+// Said when a planet's run ends: whether the main camera saw it centred.
+const char* mcNightResult() { return mc.st == McSt::DONE || mc.st == McSt::FAIL ? mc.msg : ""; }
+bool mcNightCentred() { return mc.st == McSt::DONE && mc.centred; }
+
 void mcStart() {
   if (mode == Mode::ERROR) return;
   mc = McRun();
   mc.t0x = targetX(); mc.t0y = targetY();
   mc.autoSrc = (MC_READ_SUBS || thumbsAvailable()) && airMode() && !visualUse;
+  thumbNight(findBody != SkyBody::SUN, isPlanet(findBody));
   mc.st = McSt::HOLD;
   mcDarkRef = 0;
   if (mode == Mode::IDLE) startFinder();
   mcSay("Waiting for the finder to hold the Sun.");
   logMsg("Main camera check started (%s).", mc.autoSrc ? "asking on the page, and looking at the ASIAIR's saved subs" : "asking on the page");
 }
+
+// First-time setup on the Moon or a planet (owner, 27 Dec 2026: it needn't be the Sun), when the finder can't take the
+// Previews itself: the same questions as on the Sun, answered on the page. A planet is kept centred meanwhile.
+constexpr uint32_t MC_NIGHT_ASK_MS = 10 * 60000UL;  // a planet: let go if nobody answers
+void mcNightAsk() {
+  mcReadClose();
+  mcStart();
+  mc.autoSrc = false;
+  mc.told = true;
+}
+bool mcByHand() { return mc.hand && mc.st == McSt::FRAME; }
 
 void mcCancel() {
   if (mc.st == McSt::OFF) return;
@@ -526,7 +593,8 @@ void mcCancel() {
 
 // The next point of a square spiral round the start: ring n has 8n points.
 static bool mcSpiral(int k, float* x, float* y) {
-  const float step = 1.4f * expectedDiamPx() / 2;  // grid spacing under the disc's diameter: it can't slip between
+  const float across = isPlanet(findBody) ? cfg.focalMm * SUN_DIAMETER_RAD / (sensorWidthMm / frameW) : expectedDiamPx();  // a planet is a point: the Sun's steps
+  const float step = 1.4f * across / 2;  // grid spacing under the disc's diameter: it can't slip between
   int n = 1;
   while ((2 * n + 1) * (2 * n + 1) - 1 < k) n++;
   if (n * step * arcsecPerPx() / 60 > MC_SEARCH_ARCMIN + 0.5f * step * arcsecPerPx() / 60) return false;
@@ -558,7 +626,7 @@ static void mcSearchNext() {
 static void mcMoveBy(float fx, float fy, float ex, float ey) {
   const float det = mc.m[0] * mc.m[3] - mc.m[1] * mc.m[2];
   float dx = (mc.m[3] * ex - mc.m[1] * ey) / det, dy = (-mc.m[2] * ex + mc.m[0] * ey) / det;
-  const float lim = 40, len = hypotf(dx, dy);
+  const float lim = findBody == SkyBody::SUN ? 40 : 120, len = hypotf(dx, dy);  // at night the way there is clear of twigs and cloud edges
   if (len > lim) { dx *= lim / len; dy *= lim / len; }
   mcSay("Centring the Sun in your main camera (move %d).", mc.tries);
   logMsg("Main camera: centring move %d, target moved %.2f, %.2f px.", mc.tries, dx, dy);
@@ -569,6 +637,7 @@ static bool mcCropped() { return mcSubW * mcSubH < mcFullW * mcFullH; }
 // How far (sub px) from the middle still counts as centred.
 static float mcTol(const MainView& v) {
   const float side = min(mcSubW, mcSubH);
+  if (isPlanet(findBody)) return (mc.quiet && mc.phase == 0 ? 0.03f : 0.012f) * side;  // a spot: its size says nothing
   return constrain((mc.quiet && mc.phase == 0 ? MC_CENTRE_SUN_NEAR : mc.canShoot || mc.cont ? MC_CENTRE_SUN : MC_CENTRE_SUN_ASK) * v.r, 0.006f * side, MC_CENTRE_TOL * side);
 }
 static bool mcHasCentre(const MainView& v) { return v.kind == MainKind::DISC || (v.kind == MainKind::PARTIAL && v.r > 0); }
@@ -598,6 +667,38 @@ static bool mcFitM(bool* both) {
   return fabsf(mc.m[0] * mc.m[3] - mc.m[1] * mc.m[2]) > 1e-4f;
 }
 
+
+// How badly one turned (and, with flip, mirrored) picture at one scale fits every reading so far: the worst miss, sub px.
+static float mcOneMapMiss(bool flip) {
+  const int n = mc.nObs;
+  float mx = 0, my = 0, cx = 0, cy = 0;
+  for (int i = 0; i < n; i++) { mx += mc.ofx[i] / n; my += mc.ofy[i] / n; cx += mc.scx[i] / n; cy += mc.scy[i] / n; }
+  const float f = flip ? -1 : 1;
+  float a = 0, b = 0, d = 0;
+  for (int i = 0; i < n; i++) {
+    const float x = mc.ofx[i] - mx, y = f * (mc.ofy[i] - my), u = mc.scx[i] - cx, v = mc.scy[i] - cy;
+    a += u * x + v * y; b += v * x - u * y; d += x * x + y * y;
+  }
+  if (d < 1e-4f) return 0;
+  a /= d; b /= d;
+  float worst = 0;
+  for (int i = 0; i < n; i++) {
+    const float x = mc.ofx[i] - mx, y = f * (mc.ofy[i] - my);
+    worst = max(worst, hypotf(mc.scx[i] - cx - (a * x - b * y), mc.scy[i] - cy - (b * x + a * y)));
+  }
+  return worst;
+}
+// A planet's readings must all fit one such picture. If not, one was of something else: the oldest go, and centring
+// carries on from the rest (a wrong first reading sent it the wrong way to the end: 27 Dec 2026).
+static void mcHeal() {
+  if (!isPlanet(findBody)) return;
+  bool dropped = false;
+  while (mc.nObs >= 3 && min(mcOneMapMiss(false), mcOneMapMiss(true)) > 3) {
+    for (int i = 1; i < mc.nObs; i++) { mc.ofx[i - 1] = mc.ofx[i]; mc.ofy[i - 1] = mc.ofy[i]; mc.scx[i - 1] = mc.scx[i]; mc.scy[i - 1] = mc.scy[i]; }
+    mc.nObs--; dropped = true;
+  }
+  if (dropped && mc.healed < 3) { mc.healed++; mc.tries = max(0, mc.tries - 1); logMsg("Main camera: an earlier reading doesn't fit the others: left out."); }
+}
 
 // A sub showed the Sun off the middle: save where it is, and offer to centre it (the user chooses).
 static void mcOffer(const MainView& v) {
@@ -834,16 +935,19 @@ static void mcJudge(bool sun, bool fromSub) {
   if (mc.nObs < MC_MAX_OBS) {
     mc.ofx[mc.nObs] = mc.ox; mc.ofy[mc.nObs] = mc.oy; mc.scx[mc.nObs] = v.cx; mc.scy[mc.nObs] = v.cy; mc.nObs++;
   }
+  mcHeal();
   bool both = false;
   const bool mapped = mc.nObs >= 2 && mcFitM(&both);
   if (both) mc.mOk = true;
   if (hypotf(cw - v.cx, ch - v.cy) < mcTol(v)) {
     if (mapped) mc.mOk = true;  // the map just put it in the middle
+    mc.centred = true;
     mcSetFramed(false);
     mcSucceed("The Sun is centred in your main camera.");
     return;
   }
-  if (mc.phase == 0) {
+  if (mc.phase == 0 && findBody != SkyBody::SUN) logMsg("Main camera: %s is in the picture, off the middle: centring.", bodyThe());
+  else if (mc.phase == 0) {
     // Full auto: keep this place now (in case centring is stopped), then centre it.
     cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
     saveSettings();
@@ -857,9 +961,9 @@ static void mcJudge(bool sun, bool fromSub) {
   if (mc.nObs == 1) {
     // Test move: big enough to measure, small enough to keep the Sun in the sub.
     const float scale = v.r / max(1.0f, expectedDiamPx() / 2);  // main px per finder px
-    mc.step = constrain(0.15f * shortSide / max(0.1f, scale), 0.6f, 8.0f);
+    mc.step = isPlanet(findBody) ? 8.0f : constrain(0.15f * shortSide / max(0.1f, scale), 0.6f, 8.0f);
     mc.phase = 1;
-    logMsg("Main camera: Sun at %.0f, %.0f in the sub. Test move %.1f px.", v.cx, v.cy, mc.step);
+    logMsg("Main camera: %s at %.0f, %.0f in the sub. Test move %.1f px.", bodyUc(), v.cx, v.cy, mc.step);
     mcSetOffset(mc.ox + mc.step, mc.oy);
     return;
   }
@@ -893,13 +997,14 @@ void mcAnswer(bool sun) {
     // Visual: save where it is now, then the user centres it by eye with the arrows and presses Done.
     mcSucceed("The Sun is in the eyepiece.");
     const float tx = cfg.targetX, ty = cfg.targetY;
+    const bool told = mc.told;
     mc = McRun();
-    mc.t0x = tx; mc.t0y = ty; mc.hand = true;
+    mc.t0x = tx; mc.t0y = ty; mc.hand = true; mc.told = told;
     mc.st = McSt::FRAME;
     mcSay("The Sun is in the eyepiece. Centre it with the arrows (they move the scope N, S, E, W), then press Done.");
     return;
   }
-  if (mc.autoSrc && sun) {
+  if (mc.autoSrc && sun && findBody == SkyBody::SUN) {
     // Saved now; the sub being read (or the next) is checked in the background, to offer centring.
     cfg.targetX = mcTargetX(); cfg.targetY = mcTargetY();
     saveSettings();
@@ -966,6 +1071,7 @@ void mcFrameSave() {
   mc.st = McSt::DONE;
   mc.ox = mc.oy = 0; mc.t0x = cfg.targetX; mc.t0y = cfg.targetY;
   mcSay(mc.hand ? "Centred and saved: Find the Sun goes straight back to it." : "Framing saved: Find the Sun goes straight back to it.");
+  if (mc.hand) mc.centred = true;
   mc.hand = false;
   logMsg("Framing saved: target (%.1f, %.1f).", cfg.targetX, cfg.targetY);
 }
@@ -984,6 +1090,18 @@ static void mcPrompt() {
   else if (mc.phase == 2) mcSay("Take a Preview and press Save: the finder moved the Sun towards the middle (move %d).", mc.tries);
   else if (!mc.spiral) mcSay("%s", "");  // the page shows the steps and what the finder is doing
   else mcSay("%s", "");  // the page shows the steps and what the finder is doing  // the page shows the step
+}
+
+// A Preview of the Moon that couldn't be measured: true if it was dealt with here. The Moon's place in the thumbnail is some
+// cells out, and mixed with a measured one it sends the scope the wrong way (27 Dec 2026: 44' off). Take another instead.
+static bool mcBadRead() {
+  if (findBody != SkyBody::MOON || !mc.quiet || mc.st != McSt::SUB) return false;
+  const char* y = thumbWhy();
+  logMsg("Main camera: couldn't measure the Moon in %s (%s).", thumbName(), y[0] ? y : "no clear edge");
+  if (++mcBadReads > 2 || !shootStart()) { mcQuietEnd("the Preview couldn't be read. The WiFi here may be slow."); return true; }
+  mc.shoot = true; mc.holdAt = millis();
+  mcSay("That Preview couldn't be read. Taking another.");
+  return true;
 }
 
 // The finder's own Preview: saved, the thumbnail is looked for at once; refused or failed, the user takes it.
@@ -1018,6 +1136,11 @@ void mcUpdate() {
       else { logMsg("Checking the Sun is centred in the main camera after Find."); mcStart(); mc.quiet = true; }
     }
   }
+  if (mc.st == McSt::OFF && mc.autoArmed && findBody != SkyBody::SUN && mode == Mode::CENTRING && centredCount >= 2) {
+    mc.autoArmed = false;
+    if (mcNightWant()) { logMsg("Checking %s is centred in the main camera after Find.", bodyThe()); mcStart(); mc.quiet = true; }
+    else if (!targetSet()) { logMsg("First-time setup on %s: asking on the page whether the main camera or eyepiece shows it.", bodyThe()); mcNightAsk(); }
+  }
   // Holding: a look again now and then. Only when the finder takes the Previews itself (the app on Preview and idle:
   // never in a recording), nothing in front of the Sun, and not over a framing the user chose.
   const bool resting = (mc.st == McSt::OFF || mc.st == McSt::DONE) && !mc.bg && !mc.offer;
@@ -1033,6 +1156,7 @@ void mcUpdate() {
       holdMaxErrPx = worst; holdSinceMs = since;
       mcBefore = was;
       mc.quiet = mc.again = true;
+      if (holdAreaArcmin > 0) centredCount = 0;  // back to the exact middle first
       mc.mOk = was.mOk; memcpy(mc.m, was.m, sizeof(mc.m));
     }
   }
@@ -1066,6 +1190,7 @@ void mcUpdate() {
   if (mc.st == McSt::HOLD) {
     mcReadPoll(false);
     if (!held) return;
+    mcBadReads = 0;
     mc.st = McSt::SUB; mc.holdAt = now; mc.askedAt = now; mc.newSub = false; mc.asked = mc.phase == 0; mc.subsThisWait = 0;
     thumbLookNow();
     mc.ownShot = false;
@@ -1076,12 +1201,16 @@ void mcUpdate() {
     else mcPrompt();
     return;
   }
+  if (mc.told && isPlanet(findBody) && now - mc.holdAt > MC_NIGHT_ASK_MS) {
+    mcFail("Nobody answered for 10 minutes, so setup isn't finished. Press Find to carry on.");
+    return;
+  }
   // SUB: waiting for a sub taken with the finder holding at this offset.
   if (!mc.autoSrc) return;
   mcShootPoll();
   mcReadPoll(true);
   if (mc.st != McSt::SUB) return;
-  if (!mc.newSub && mc.quiet && now - mc.holdAt > MC_QUIET_MS) { mcQuietEnd("the Preview couldn't be read."); return; }
+  if (!mc.newSub && mc.quiet && millis() - mc.holdAt > MC_QUIET_MS) { mcQuietEnd("the Preview couldn't be read."); return; }
   if (!mc.newSub) {
     // Subs stopped coming on their own: ask for one.
     if (mc.cont && now - mc.lastSubAt > 20000) { mc.cont = false; mcPrompt(); }
@@ -1126,6 +1255,8 @@ void mcUpdate() {
 }
 
 // The check is waiting on the main camera (the mount search keeps off the network meanwhile).
+// While it reads or waits for Previews the Sun must sit right on the finder's target: they're measured from there.
+bool mcNeedsExact() { return mcBusy() || mc.st == McSt::FRAME || mc.bg || mc.offer; }
 bool mcBusy() { return mc.st == McSt::HOLD || mc.st == McSt::SUB; }
 
 // For /status.
