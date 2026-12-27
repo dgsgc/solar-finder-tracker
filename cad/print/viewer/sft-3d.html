@@ -80,8 +80,11 @@ for(const p of SFT_PARTS){
  const cb=l.querySelector('input');m.userData.cb=cb;
  cb.addEventListener('change',e=>{m.visible=e.target.checked;
   if(m.visible&&p.drop)for(const o of meshes)if(o!==m&&o.userData.drop){o.visible=false;o.userData.cb.checked=false}  // one riser at a time
-  if(p.drop)frame();draw()});list.appendChild(l);
+  if(m.visible)for(const o of meshes)if((p.swap||[]).includes(o.userData.key)||(o.userData.swap||[]).includes(p.key)){o.visible=false;o.userData.cb.checked=false}  // the black cap or the solar one
+  if(!m.visible&&p.swap)for(const o of meshes)if(p.swap.includes(o.userData.key)){o.visible=true;o.userData.cb.checked=true}
+  if(p.drop||p.swap)frame();draw()});list.appendChild(l);
 }
+root.updateMatrixWorld(true);  // or it's measured before it's turned, and opens off-centre
 const box=new T.Box3();for(const m of meshes)if(m.visible)box.expandByObject(m);const centre=box.getCenter(new T.Vector3()),radius=box.getSize(new T.Vector3()).length()/2;
 const ctl=new T.OrbitControls(cam,r.domElement);ctl.enableDamping=true;ctl.target.copy(centre);
 function resetView(){const d=radius*3.2/Math.min(1,Math.pow(cam.aspect,0.85));
