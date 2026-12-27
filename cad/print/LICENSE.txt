@@ -1,4 +1,4 @@
-Solar Finder & Tracker print files (case body, case lid, solar filter cap, filter insert, Moon and planets cap, risers)
+Solar Finder & Tracker print files (case body, case lid, solar filter cap, filter insert, Moon and planets cap, risers, storage case)
 from astroimagingtools.com
 
 Licensed under the Creative Commons Attribution-NonCommercial 4.0 International licence (CC BY-NC 4.0).

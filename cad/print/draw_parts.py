@@ -13,6 +13,7 @@ W, H, SS = 420, 440, 3
 BG, ORANGE = (247, 247, 243), np.array([240, 122, 46])
 B, F = (-1.0, -1.25, 0.8), (1.0, 1.25, 0.8)          # from behind and from the front, as the finder stands
 UP, OPEN = (-1.0, -1.25, 1.1), (-1.0, -1.25, -1.1)   # the caps and insert stand front face down
+SIDE = (1.0, -1.25, 1.1)   # the storage case, from the side with the bulge
 PARTS = [  # file, title, the two directions looked from
     ('sft-case-body', 'Case body', (B, F)),
     ('sft-case-lid', 'Case lid (screws on)', (B, F)),
@@ -21,6 +22,8 @@ PARTS = [  # file, title, the two directions looked from
     ('sft-moon-cap', 'Black cap for the Moon and planets (not a solar filter)', (UP, OPEN)),
     ('sft-riser-small', 'Riser, small (46 mm)', (B, F)),
     ('sft-riser-large', 'Riser, large (96 mm)', (B, F)),
+    ('sft-cap-case-base', 'Storage case for the solar cap: base', (SIDE, UP)),
+    ('sft-cap-case-lid', 'Storage case for the solar cap: lid (upside down, as it prints)', (SIDE, UP)),
 ]
 
 

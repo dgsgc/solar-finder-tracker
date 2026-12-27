@@ -1,6 +1,6 @@
 # Solar Finder & Tracker: print files
 
-The finder's case, its two caps and the two risers. Pictures of each part are in `sft-print-parts.png`.
+The finder's case, its two caps, the two risers, and a small storage case for the solar cap. Pictures of each part are in `sft-print-parts.png`.
 
 | File | Part | Size (mm) |
 |---|---|---|
@@ -11,6 +11,8 @@ The finder's case, its two caps and the two risers. Pictures of each part are in
 | `sft-moon-cap.stl` | Black cap for the Moon and planets. **Not a solar filter** | 40 × 40 × 41 |
 | `sft-riser-small.stl` | Riser, small: fits the scope's finder shoe, and the case bolts onto it | 30 × 44 × 46 |
 | `sft-riser-large.stl` | Riser, large: the same, 50 mm taller | 30 × 44 × 96 |
+| `sft-cap-case-base.stl` | Storage case for the solar filter cap (optional): the base | 59 × 49 × 20 |
+| `sft-cap-case-lid.stl` | The storage case's lid: clicks on over the base | 59 × 49 × 20 |
 
 **Print one riser: small or large.** The case needs one of them, as the riser is the part that fits the scope's finder shoe.
 Start with the small one. If a solar filter on the front of the main scope blocks part of the finder's view (a dark corner or
@@ -41,6 +43,7 @@ prints of them.
 - **Solar filter cap:** print it in **white**, front face down as the file stands, without supports. If the hole in the front
   comes out too small, clear it with a 1 mm drill bit before the film goes in.
 - **Moon and planets cap:** print it in **matt black**, front down as the file stands, without supports.
+- **Storage case:** print both parts as the files stand, without supports.
 - Nothing else is critical: your usual layer height and infill are fine.
 
 ## Putting it on the scope
@@ -59,6 +62,11 @@ prints of them.
 The small hole is not a filter. **The film is always needed for the Sun**, and it must cover the hole completely.
 
 Never take the cap off while the finder faces the Sun.
+
+## Storing the solar cap
+The storage case keeps dust and scratches off the film when the cap is off the finder. Put the cap in front face down, open end
+up, with its bolt on the side with the bulge, then click the lid on. The bolt can stay in the cap if it sticks out no more than
+12 mm, head included, and its head is no more than 10 mm across. The black cap is too tall for this case.
 
 ## The black cap
 It goes on in place of the solar filter cap for the Moon and planets, once the Sun has set, with its bolt in the same recess.
