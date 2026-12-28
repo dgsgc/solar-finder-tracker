@@ -37,8 +37,8 @@ tools/sim/run.sh air-basic -v
 See [tools/sim/README.md](tools/sim/README.md).
 
 ## Status
-Version 0.9.8, an early release. New in 0.9.8: first set-up over Bluetooth for the coming iPhone and iPad app, planets
-watched once centred, a better Focus check, and a steadier link to the ASIAIR.
+Version 0.9.9, an early release. New in 0.9.9: the all-orange SFT icon, and "Wi-Fi" spelled the same way everywhere. Nothing about
+how it finds, centres or holds has changed since 0.9.8.
 
 Works with a ZWO AM3N through an ASIAIR, on the Sun, the Moon, Jupiter and Mars.
 

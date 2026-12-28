@@ -318,7 +318,7 @@ void mcSubTest(const char* host, bool pauseCam) {
   if (!ip.fromString(host)) { Serial.println("subtest: give the ASIAIR's IP address"); return; }
   mcReadClose();
   wifi_ps_type_t ps = WIFI_PS_NONE; esp_wifi_get_ps(&ps);
-  Serial.printf("subtest: WiFi mode %d, power save %d, RSSI %d dBm, channel %d, camera %s\n", (int)WiFi.getMode(), (int)ps,
+  Serial.printf("subtest: Wi-Fi mode %d, power save %d, RSSI %d dBm, channel %d, camera %s\n", (int)WiFi.getMode(), (int)ps,
                 (int)WiFi.RSSI(), (int)WiFi.channel(), pauseCam ? "paused" : "running");
   if (pauseCam) camLock();
   WiFiClient c;
@@ -1101,7 +1101,7 @@ static bool mcBadRead() {
   if (findBody != SkyBody::MOON || !mc.quiet || mc.st != McSt::SUB) return false;
   const char* y = thumbWhy();
   logMsg("Main camera: couldn't measure the Moon in %s (%s).", thumbName(), y[0] ? y : "no clear edge");
-  if (++mcBadReads > 2 || !shootStart()) { mcQuietEnd("the Preview couldn't be read. The WiFi here may be slow."); return true; }
+  if (++mcBadReads > 2 || !shootStart()) { mcQuietEnd("the Preview couldn't be read. The Wi-Fi here may be slow."); return true; }
   mc.shoot = true; mc.holdAt = millis();
   mcSay("That Preview couldn't be read. Taking another.");
   return true;

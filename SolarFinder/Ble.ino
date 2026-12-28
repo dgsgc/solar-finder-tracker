@@ -60,7 +60,7 @@ static void bleBegin() {
   const unsigned before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   WiFi.setSleep(true);  // with both radios on this must be on: the chip stops itself otherwise
   BLEDevice::init("SFT Finder");
-  if (!BLEDevice::getInitialized()) { WiFi.setSleep(false); bleSt = BleSt::OVER; logMsg("Bluetooth didn't start. Set up over USB or the SolarFinder WiFi."); return; }
+  if (!BLEDevice::getInitialized()) { WiFi.setSleep(false); bleSt = BleSt::OVER; logMsg("Bluetooth didn't start. Set up over USB or the SolarFinder Wi-Fi."); return; }
   BLESecurity::setCapability(ESP_IO_CAP_NONE);
   BLESecurity::setAuthenticationMode(false, false, true);  // encrypted (secure connections), nothing remembered afterwards
   BLEServer* srv = BLEDevice::createServer();
@@ -120,7 +120,7 @@ void bleUpdate() {
   if (!idle) { bleEnd("the finder is working"); return; }
   if (!joined) bleJoinedAt = 0;
   else if (!bleJoinedAt) bleJoinedAt = max(1UL, (unsigned long)now);
-  else if (now - bleJoinedAt > BLE_LINGER_MS) { bleEnd("the WiFi is joined"); return; }
+  else if (now - bleJoinedAt > BLE_LINGER_MS) { bleEnd("the Wi-Fi is joined"); return; }
   if (now > BLE_WINDOW_MS && !blePhone) bleEnd("nobody used it");
 }
 #endif

@@ -7,7 +7,7 @@ For Linux rigs that drive the mount through **INDI** rather than ASCOM: **Stella
 ## Using it
 1. Start the rig's equipment profile in Ekos (or StellarMate's app, or the INDI web manager), so the INDI server is running with the mount's driver. Ekos sets the mount's site and time when it connects; the finder needs the site.
 2. On the finder's page, under **Mount**, choose **INDI (StellarMate, Astroberry, Ekos)**.
-3. Under **Network and rig address**: join the rig's WiFi (StellarMate's hotspot, or home WiFi) as the second network, and type the rig's address or name (`stellarmate.local`, `astroberry.local`, or its IP address; `host:port` if the server isn't on 7624).
+3. Under **Network and rig address**: join the rig's Wi-Fi (StellarMate's hotspot, or home Wi-Fi) as the second network, and type the rig's address or name (`stellarmate.local`, `astroberry.local`, or its IP address; `host:port` if the server isn't on 7624).
 4. **Test**, then **Find the Sun** as in PC mode, with the main scope's solar filter on.
 
 Ekos can stay connected (INDI allows several clients). Don't run Ekos guiding at the same time: the two would fight.

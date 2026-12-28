@@ -124,7 +124,7 @@ void improvUpdate() {
   if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == pc.ssid) {
     impTrying = false;
     pcSave();
-    logMsg("WiFi set over %s: joined '%s', saved. Open http://%s.local or http://%s", impBle ? "Bluetooth" : "USB", pc.ssid, hostName(), WiFi.localIP().toString().c_str());
+    logMsg("Wi-Fi set over %s: joined '%s', saved. Open http://%s.local or http://%s", impBle ? "Bluetooth" : "USB", pc.ssid, hostName(), WiFi.localIP().toString().c_str());
     impJoined(improv::CMD_WIFI);
     return;
   }
@@ -136,11 +136,11 @@ void improvUpdate() {
   for (int i = 0; i < n; i++) seen |= WiFi.SSID(i) == pc.ssid && (WiFi.RSSI(i) > -80 || staRefused());
   WiFi.scanDelete();
   if (seen) {
-    logMsg("WiFi set over %s: couldn't join '%s' (wrong password?). Not saved.", impBle ? "Bluetooth" : "USB", pc.ssid);
+    logMsg("Wi-Fi set over %s: couldn't join '%s' (wrong password?). Not saved.", impBle ? "Bluetooth" : "USB", pc.ssid);
     strlcpy(pc.ssid, impOldSsid, sizeof(pc.ssid));
     strlcpy(pc.pass, impOldPass, sizeof(pc.pass));
   } else {
-    logMsg("WiFi set over %s: '%s' isn't in range here, or too weak. Saved: the finder joins it where it is.", impBle ? "Bluetooth" : "USB", pc.ssid);
+    logMsg("Wi-Fi set over %s: '%s' isn't in range here, or too weak. Saved: the finder joins it where it is.", impBle ? "Bluetooth" : "USB", pc.ssid);
     pcSave();
   }
   pcWifiBegin();

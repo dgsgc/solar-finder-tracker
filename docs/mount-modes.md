@@ -1,12 +1,12 @@
 # SFT: the ways to use it
 
-Everything goes over WiFi. The ST-4 relay route was taken out on 25 Dec 2026 (0.9.5 is the last version with it).
+Everything goes over Wi-Fi. The ST-4 relay route was taken out on 25 Dec 2026 (0.9.5 is the last version with it).
 
 | Rig | How the finder moves the mount | Getting the Sun into view | What the user does | Status |
 |---|---|---|---|---|
-| **Windows PC at the scope** (NINA, SharpCap, FireCapture), mount's USB in the PC | **PC mode (main):** ASCOM Alpaca over WiFi, through the PC's mount driver | The finder works out where the Sun is, slews there and searches | Level the mount, point it roughly north, press Find. Setup: [pc-setup.md](pc-setup.md) | Firmware written; passes 19 situations in the Mac simulator; checked against ASCOM's telescope simulator and a real ZWO AM3N through ZWO's driver (ZWO's driver ignores guide pulses, so it holds with MoveAxis). **Not tested yet:** the finder itself moving a real mount this way |
-| **ASIAIR** | **ASIAIR mode (main):** the ASIAIR's mount commands on port 4400, over WiFi; nothing to install | As PC mode | As PC mode | Firmware written; passes 8 situations in the Mac simulator; works with a ZWO AM3N through an ASIAIR, on the real Sun (22 Dec 2026). **Not tested yet:** a meridian flip while it's holding, other mounts. |
-| **StellaVita, StellarMate, Astroberry, KStars/Ekos** (INDI rigs) | **INDI mode:** the rig's INDI server, port 7624, over WiFi; nothing to install | As PC mode | As PC mode; type the rig's address. [indi-mode.md](indi-mode.md) | Firmware written (6 Dec 2026); checked against INDI's telescope simulator; passes 5 situations in the Mac simulator. **Not tested yet** on a real mount. StellaVita: one owner reports KStars connecting to it on port 7624, so it should work |
+| **Windows PC at the scope** (NINA, SharpCap, FireCapture), mount's USB in the PC | **PC mode (main):** ASCOM Alpaca over Wi-Fi, through the PC's mount driver | The finder works out where the Sun is, slews there and searches | Level the mount, point it roughly north, press Find. Setup: [pc-setup.md](pc-setup.md) | Firmware written; passes 19 situations in the Mac simulator; checked against ASCOM's telescope simulator and a real ZWO AM3N through ZWO's driver (ZWO's driver ignores guide pulses, so it holds with MoveAxis). **Not tested yet:** the finder itself moving a real mount this way |
+| **ASIAIR** | **ASIAIR mode (main):** the ASIAIR's mount commands on port 4400, over Wi-Fi; nothing to install | As PC mode | As PC mode | Firmware written; passes 8 situations in the Mac simulator; works with a ZWO AM3N through an ASIAIR, on the real Sun (22 Dec 2026). **Not tested yet:** a meridian flip while it's holding, other mounts. |
+| **StellaVita, StellarMate, Astroberry, KStars/Ekos** (INDI rigs) | **INDI mode:** the rig's INDI server, port 7624, over Wi-Fi; nothing to install | As PC mode | As PC mode; type the rig's address. [indi-mode.md](indi-mode.md) | Firmware written (6 Dec 2026); checked against INDI's telescope simulator; passes 5 situations in the Mac simulator. **Not tested yet** on a real mount. StellaVita: one owner reports KStars connecting to it on port 7624, so it should work |
 
 The capture always stays where it is now: SharpCap on the PC, the ASIAIR, or the camera itself. The finder only points and holds.
 
@@ -14,7 +14,7 @@ The capture always stays where it is now: SharpCap on the PC, the ASIAIR, or the
 
 **Why Alpaca:** the mount's USB is plugged into the PC, and the PC's ASCOM driver already speaks that mount's own language. **ASCOM Remote** (free, from ascom-standards.org) shares the driver on the network as Alpaca: plain HTTP with JSON replies. So one piece of finder code works with every mount that has an ASCOM driver. Some drivers serve Alpaca themselves, without ASCOM Remote (check the driver's settings).
 
-**Network:** the finder keeps its own WiFi network for the phone, and can also join a second network (the rig's: home WiFi or the PC's hotspot) set on its web page. It finds the Alpaca server by Alpaca's own discovery broadcast on both networks, or you can type the PC's address. A PC joined to the finder's own network works as well.
+**Network:** the finder keeps its own Wi-Fi network for the phone, and can also join a second network (the rig's: home Wi-Fi or the PC's hotspot) set on its web page. It finds the Alpaca server by Alpaca's own discovery broadcast on both networks, or you can type the PC's address. A PC joined to the finder's own network works as well.
 
 **First-time setup in PC mode:** press **Find the Sun** (it finds the sun and calibrates), centre the sun in the main camera with the page's **Nudge** buttons (small slews of 1–60′), then **Set target here**.
 
@@ -51,7 +51,7 @@ The capture always stays where it is now: SharpCap on the PC, the ASIAIR, or the
 |---|---|
 | `SolarFinder/SolarFinder.ino` | The modes (`WAITING`, `FINDING`, `CALIBRATING`, `CENTRING`), the jump check, and guide pulses sent through `drivePulse()` |
 | `SolarFinder/Page.h` | The phone page, with its **Mount** card (mode, second network, PC address, Test connection, Nudge) |
-| `SolarFinder/Mount.ino` | PC mode: second WiFi network, Alpaca discovery and requests, Find, the search spiral and slew calibration (shared with ASIAIR mode) |
+| `SolarFinder/Mount.ino` | PC mode: second Wi-Fi network, Alpaca discovery and requests, Find, the search spiral and slew calibration (shared with ASIAIR mode) |
 | `SolarFinder/MountAir.ino` | ASIAIR mode: the port 4400 link, timed moves in place of guide pulses, the move-speed test moves |
 | `SolarFinder/MountIndi.ino`, `IndiParse.h` | INDI mode: the port 7624 link, reading the server's XML, and PC mode's Alpaca requests answered from INDI properties |
 | `SolarFinder/SunPos.h` | The sun's position and altitude, and reading the mount's UTC time |

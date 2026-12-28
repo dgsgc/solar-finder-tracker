@@ -1,4 +1,4 @@
-# Solar Finder & Tracker: print files
+# Solar system Finder & Tracker: print files
 
 The finder's case, its two caps, the two risers, and a small storage case for the solar cap. Pictures of each part are in `sft-print-parts.png`.
 

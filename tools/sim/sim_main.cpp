@@ -1085,7 +1085,7 @@ static int runScenario(const Scenario& sc, bool verbose) {
   shootForget();
   setAirKey(W.mainKey ? "-----BEGIN PRIVATE KEY-----\nsim\n-----END PRIVATE KEY-----\n" : "");
   mainUserSubs = mainFinderSubs = 0;
-  if (!sc.pc) { printf("%s: not a WiFi scenario\n", sc.name); return 1; }
+  if (!sc.pc) { printf("%s: not a Wi-Fi scenario\n", sc.name); return 1; }
   {
     W.inView = true;  // the geometry decides whether the Sun is in the frame
     if (W.epoch0 == 0) W.epoch0 = sunDaysFromCivil(2026, 12, 6) * 86400.0 + 11.5 * 3600;  // 6 Dec, 11:30 UTC
@@ -1155,7 +1155,7 @@ static int runScenario(const Scenario& sc, bool verbose) {
   for (auto& e : sc.events) flips |= e.kind == 2;
   if (!flips && logHas("wrong way")) fails.push_back("false \"wrong way\" recalibration");
   if (sc.expectNoLog && logHas(sc.expectNoLog)) { snprintf(b, sizeof b, "log line \"%s\" (not expected)", sc.expectNoLog); fails.push_back(b); }
-  if (sc.expectAp >= 0 && apIsOn != (sc.expectAp == 1)) { snprintf(b, sizeof b, "SolarFinder WiFi %s at the end", apIsOn ? "on" : "off"); fails.push_back(b); }
+  if (sc.expectAp >= 0 && apIsOn != (sc.expectAp == 1)) { snprintf(b, sizeof b, "SolarFinder Wi-Fi %s at the end", apIsOn ? "on" : "off"); fails.push_back(b); }
   if ((!strcmp(sc.name, "pc-stop") || !strcmp(sc.name, "air-stop")) && W.trackRate != 0)
     fails.push_back("Stop left the mount tracking at the solar rate");
   if (W.moon && sc.expectCal && !sc.stopsHolding && !W.noSolarRate && W.trackRate != 1) fails.push_back("not tracking at the Lunar rate");
@@ -1597,24 +1597,24 @@ static const Scenario SCENARIOS[] = {
    [](World& w) { w.rotDeg = 30; w.mainMode = 4; w.mainOffE = 14; w.mainOffN = -14; w.mainFieldArcmin = 30; w.mainFlip = -1; w.mainRot = 130; }, 3600, {}, false, true, -1, 1.0,
    "Framing saved", true, true, false, false, 2},
   // The finder's own WiFi (Mount.ino apKeep): off once the second network and the mount link work, with safety nets.
-  {"ap-off", "SolarFinder WiFi: no phone on it, mount linked, finder stopped: turns itself off",
-   [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}, {1500, 5, 0, 0}}, false, true, -1, 99, "SolarFinder WiFi off", true, true, true,
+  {"ap-off", "SolarFinder Wi-Fi: no phone on it, mount linked, finder stopped: turns itself off",
+   [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}, {1500, 5, 0, 0}}, false, true, -1, 99, "SolarFinder Wi-Fi off", true, true, true,
    false, 0, 99, false, 0},
-  {"ap-phone", "SolarFinder WiFi: a phone stays on it: never turned off by itself",
+  {"ap-phone", "SolarFinder Wi-Fi: a phone stays on it: never turned off by itself",
    [](World& w) { w.rotDeg = 30; }, 2400, {{1500, 5, 0, 0}}, false, true, -1, 99, nullptr, true, true, true,
-   false, 0, 99, false, 1, "SolarFinder WiFi off"},
-  {"ap-holding", "SolarFinder WiFi: no phone, the finder holding the Sun: turns itself off once it holds steadily",
-   [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}}, false, true, -1, 1.0, "SolarFinder WiFi off", true, true, false,
+   false, 0, 99, false, 1, "SolarFinder Wi-Fi off"},
+  {"ap-holding", "SolarFinder Wi-Fi: no phone, the finder holding the Sun: turns itself off once it holds steadily",
+   [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}}, false, true, -1, 1.0, "SolarFinder Wi-Fi off", true, true, false,
    false, 0, 99, false, 0},
-  {"ap-button-lost", "Turn it off now while holding, then the second network lost 60 s: SolarFinder WiFi back on",
-   [](World& w) { w.rotDeg = 30; }, 2400, {{600, 9, 0, 0}, {1600, 7, 0, 0}, {1660, 8, 0, 0}}, false, true, -1, 99, "SolarFinder WiFi back on", true, true, true,
+  {"ap-button-lost", "Turn it off now while holding, then the second network lost 60 s: SolarFinder Wi-Fi back on",
+   [](World& w) { w.rotDeg = 30; }, 2400, {{600, 9, 0, 0}, {1600, 7, 0, 0}, {1660, 8, 0, 0}}, false, true, -1, 99, "SolarFinder Wi-Fi back on", true, true, true,
    false, 0, 99, false, 1},
-  {"ap-blip", "Turn it off now, then the second network drops for 10 s: SolarFinder WiFi stays off",
-   [](World& w) { w.rotDeg = 30; }, 2400, {{600, 9, 0, 0}, {1600, 7, 0, 0}, {1610, 8, 0, 0}}, false, true, -1, 99, "SolarFinder WiFi off", true, true, true,
-   false, 0, 99, false, 0, "SolarFinder WiFi back on"},
+  {"ap-blip", "Turn it off now, then the second network drops for 10 s: SolarFinder Wi-Fi stays off",
+   [](World& w) { w.rotDeg = 30; }, 2400, {{600, 9, 0, 0}, {1600, 7, 0, 0}, {1610, 8, 0, 0}}, false, true, -1, 99, "SolarFinder Wi-Fi off", true, true, true,
+   false, 0, 99, false, 0, "SolarFinder Wi-Fi back on"},
   {"ap-keep", "Keep it on, then no phone and the finder stopped: stays on until the next power-up",
    [](World& w) { w.rotDeg = 30; }, 2400, {{0, 6, 0, 0}, {60, 10, 0, 0}, {1500, 5, 0, 0}}, false, true, -1, 99, "kept on", true, true, true,
-   false, 0, 99, false, 1, "SolarFinder WiFi off"},
+   false, 0, 99, false, 1, "SolarFinder Wi-Fi off"},
 };
 
 // Replays a file of real port-4800 replies (each an 80-byte header and its payload, as saved from an ASIAIR)
@@ -1702,14 +1702,14 @@ static int webTest() {
   char why[sizeof(lastStopWhy)]; strlcpy(why, lastStopWhy, sizeof(why));
   mode = Mode::IDLE; lastStopWhy[0] = 0;
   cfg.targetX = -1; pc.ssid[0] = 0; simStaUp = false;
-  light("SET UP", "light: new finder, no WiFi chosen: set up");
+  light("SET UP", "light: new finder, no Wi-Fi chosen: set up");
   strlcpy(pc.ssid, "garden", sizeof(pc.ssid));
-  light("NO WIFI", "light: new finder, its WiFi out of range");
+  light("NO WIFI", "light: new finder, its Wi-Fi out of range");
   staRefusals = 2; light("WIFI PASS", "light: new finder, password refused");
-  simStaUp = true; light("SET UP", "light: new finder, on its WiFi: set up");
-  cfg.targetX = 100; cfg.targetY = 100; light("READY", "light: set up, on its WiFi: ready");
-  simStaUp = false; staRefusals = 0; light("NO WIFI", "light: set up, its WiFi out of range");
-  strlcpy(lastStopWhy, "Lost the Sun", sizeof(lastStopWhy)); light("STOPPED", "light: stopped with a problem, WiFi out of range");
+  simStaUp = true; light("SET UP", "light: new finder, on its Wi-Fi: set up");
+  cfg.targetX = 100; cfg.targetY = 100; light("READY", "light: set up, on its Wi-Fi: ready");
+  simStaUp = false; staRefusals = 0; light("NO WIFI", "light: set up, its Wi-Fi out of range");
+  strlcpy(lastStopWhy, "Lost the Sun", sizeof(lastStopWhy)); light("STOPPED", "light: stopped with a problem, Wi-Fi out of range");
   cfg.targetX = tx; cfg.targetY = ty; simStaUp = up; pc = was; staRefusals = 0; strlcpy(lastStopWhy, why, sizeof(lastStopWhy));
   printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
   return fails ? 1 : 0;

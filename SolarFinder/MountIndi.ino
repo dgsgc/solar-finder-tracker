@@ -149,7 +149,7 @@ static void restoreSlewRate() {
 bool indiOpen() {
   al.err[0] = 0;
   if (!pc.host[0]) {
-    snprintf(al.err, sizeof(al.err), "Type the rig's address (or name, e.g. stellarmate.local) under Settings, Mount and WiFi");
+    snprintf(al.err, sizeof(al.err), "Type the rig's address (or name, e.g. stellarmate.local) under Settings, Mount and Wi-Fi");
     return false;
   }
   char host[40];

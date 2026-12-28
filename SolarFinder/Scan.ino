@@ -159,7 +159,7 @@ static void airScanStart(const uint16_t* ports, int nPorts, bool alpaca) {
   as.nFound = 0;
   if (mode != Mode::IDLE || tc.active) { snprintf(as.err, sizeof(as.err), "Stop the finder first."); return; }
   const bool sta = WiFi.status() == WL_CONNECTED;
-  if (!sta && !alpaca) { snprintf(as.err, sizeof(as.err), "Join the WiFi the mount is on first (WiFi to join, then its password)."); return; }
+  if (!sta && !alpaca) { snprintf(as.err, sizeof(as.err), "Join the Wi-Fi the mount is on first (Wi-Fi to join, then its password)."); return; }
   as.nPorts = sta ? nPorts : 0;
   for (int i = 0; i < nPorts && i < 2; i++) as.ports[i] = ports[i];
   const IPAddress me = WiFi.localIP();
@@ -175,7 +175,7 @@ static void airScanStart(const uint16_t* ports, int nPorts, bool alpaca) {
   as.startMs = millis();
   as.run = true;
   if (sta) logMsg("Looking for mounts on %u.%u.%u.x…", as.net[0], as.net[1], as.net[2]);
-  else logMsg("Looking for a PC (Alpaca) on the finder's own WiFi…");
+  else logMsg("Looking for a PC (Alpaca) on the finder's own Wi-Fi…");
 }
 static void airScanStart(uint16_t port) { airScanStart(&port, 1, false); }
 
@@ -304,7 +304,7 @@ static void airRelocateCheck() {
   const IPAddress me = WiFi.localIP();
   if (h[0] != me[0] || h[1] != me[1] || h[2] != me[2]) return;  // not on this WiFi's /24
   strlcpy(rl.oldHost, pc.host, sizeof(rl.oldHost));
-  logMsg("No answer from the ASIAIR at %s: looking for it on this WiFi (its address may have changed).", pc.host);
+  logMsg("No answer from the ASIAIR at %s: looking for it on this Wi-Fi (its address may have changed).", pc.host);
   airScanStart(AIR_PORT);
   rl.on = as.run;
 }
@@ -326,9 +326,9 @@ static void airRelocateDone() {
       startFinder();
     }
   } else if (as.nFound == 0) {
-    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and no ASIAIR found on this WiFi. Is it switched on, and on this WiFi?", rl.oldHost);
+    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and no ASIAIR found on this Wi-Fi. Is it switched on, and on this Wi-Fi?", rl.oldHost);
   } else if (as.nFound > 1) {
-    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and more than one ASIAIR is on this WiFi: pick yours under Settings, Mount and WiFi", rl.oldHost);
+    snprintf(al.err, sizeof(al.err), "No answer from the ASIAIR at %s, and more than one ASIAIR is on this Wi-Fi: pick yours under Settings, Mount and Wi-Fi", rl.oldHost);
   }
 }
 

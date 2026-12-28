@@ -6,7 +6,7 @@
 #include "esp_camera.h"
 
 // Build stamp shown on the page, so you can see an update took.
-#define FW_VERSION "0.9.8"  // the release number (tools/build_release.sh); 0.x until the first sale
+#define FW_VERSION "0.9.9"  // the release number (tools/build_release.sh); 0.x until the first sale
 // The Moon and planets: on since 0.9.7. 0 hides them on the page and refuses planets.
 #ifndef MOON_PLANETS
 #define MOON_PLANETS 1

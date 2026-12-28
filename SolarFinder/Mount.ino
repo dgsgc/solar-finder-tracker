@@ -155,7 +155,7 @@ void netWatch() {
 void netCmd(const String& a) {
   if (a.startsWith("channel ")) {
     const int c = a.substring(8).toInt();
-    if (c < 1 || c > 13 || !apIsOn || WiFi.status() == WL_CONNECTED) { Serial.println("NET channel 1 to 13, with SolarFinder on and no other WiFi joined"); return; }
+    if (c < 1 || c > 13 || !apIsOn || WiFi.status() == WL_CONNECTED) { Serial.println("NET channel 1 to 13, with SolarFinder on and no other Wi-Fi joined"); return; }
     WiFi.softAP(apName(), AP_PASSWORD, c);
   }
   uint8_t ch = 0; wifi_second_chan_t second;
@@ -227,8 +227,8 @@ static void staLookEnd() {  // before anything else uses the radio's search
   staLook = 0;
 }
 static void staNotThere() {
-  if (++staFails == 1) logMsg("WiFi '%s' isn't in range: looking again every minute (not while a phone is on SolarFinder).", pc.ssid);
-  else if (staFails == STA_FAST_TRIES) logMsg("WiFi '%s' still isn't in range: looking every 5 minutes now. Save and join on the page tries at once.", pc.ssid);
+  if (++staFails == 1) logMsg("Wi-Fi '%s' isn't in range: looking again every minute (not while a phone is on SolarFinder).", pc.ssid);
+  else if (staFails == STA_FAST_TRIES) logMsg("Wi-Fi '%s' still isn't in range: looking every 5 minutes now. Save and join on the page tries at once.", pc.ssid);
 }
 static void staLookUpdate() {
   const uint32_t now = millis();
@@ -266,7 +266,7 @@ static void pcWifiJoin() {
   WiFi.begin(pc.ssid, pc.pass);
   staBeganMs = millis();
   static const char* const FOR[] = {"", " for PC mode", " for the ASIAIR", " for INDI"};
-  logMsg("Joining WiFi '%s'%s…", pc.ssid, pc.drive < 4 ? FOR[pc.drive] : "");
+  logMsg("Joining Wi-Fi '%s'%s…", pc.ssid, pc.drive < 4 ? FOR[pc.drive] : "");
 }
 void pcWifiKeep() {
   apKeep();
@@ -278,8 +278,8 @@ void pcWifiKeep() {
     if (now - staBeganMs < 20000) return;
     staDrop();
     staResting = true; staRetryMs = now;
-    if (++staFails == 1) logMsg("Can't join WiFi '%s': trying again every minute (not while a phone is on SolarFinder).", pc.ssid);
-    else if (staFails == STA_FAST_TRIES) logMsg("Still can't join WiFi '%s': trying every 5 minutes now (saves heat). Save and join on the page tries at once.", pc.ssid);
+    if (++staFails == 1) logMsg("Can't join Wi-Fi '%s': trying again every minute (not while a phone is on SolarFinder).", pc.ssid);
+    else if (staFails == STA_FAST_TRIES) logMsg("Still can't join Wi-Fi '%s': trying every 5 minutes now (saves heat). Save and join on the page tries at once.", pc.ssid);
     return;
   }
   if (now - staRetryMs < (staFails >= STA_FAST_TRIES ? STA_RETRY_SLOW_MS : STA_RETRY_FAST_MS)) return;
@@ -301,7 +301,7 @@ void pcWifiPause() {
   staDrop();
   staResting = true; staRetryMs = millis();
 }
-void pcWifiForget() { staLookEnd(); pc.ssid[0] = 0; pc.pass[0] = 0; pcSave(); pcWifiBegin(); WiFi.mode(WIFI_AP); logMsg("WiFi to join cleared."); }
+void pcWifiForget() { staLookEnd(); pc.ssid[0] = 0; pc.pass[0] = 0; pcSave(); pcWifiBegin(); WiFi.mode(WIFI_AP); logMsg("Wi-Fi to join cleared."); }
 
 // The finder's own WiFi off once it's on the second network (8 Dec 2026), so the phone goes back to its usual WiFi
 // (internet, the ASIAIR app) and the finder's radio serves one network. Safety nets, so it can always be reached:
@@ -317,7 +317,7 @@ void apOn() {
   WiFi.softAP(apName(), AP_PASSWORD, AP_CHANNEL);
   apIsOn = true; apOffAtMs = 0; apHoldUntil = millis() + 120000;
   dnsCaptive = -1; dnsUpdate();
-  logMsg("SolarFinder WiFi back on.");
+  logMsg("SolarFinder Wi-Fi back on.");
 }
 static void apOffNow() {
   if (!apIsOn || WiFi.status() != WL_CONNECTED) return;
@@ -325,11 +325,11 @@ static void apOffNow() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   apIsOn = false; apOffAtMs = 0;
-  logMsg("SolarFinder WiFi off: the finder is http://%s.local or http://%s on '%s'.", hostName(), WiFi.localIP().toString().c_str(), pc.ssid);
+  logMsg("SolarFinder Wi-Fi off: the finder is http://%s.local or http://%s on '%s'.", hostName(), WiFi.localIP().toString().c_str(), pc.ssid);
 }
 // The page's buttons: off in a few seconds (so the reply gets back first), or keep it on.
 bool apOffSoon() { if (!apIsOn || WiFi.status() != WL_CONNECTED) return false; apStay = false; apOffAtMs = millis() + 3000; return true; }
-void apKeepOn() { apStay = true; apOffAtMs = 0; logMsg("SolarFinder WiFi kept on until the next power-up."); }
+void apKeepOn() { apStay = true; apOffAtMs = 0; logMsg("SolarFinder Wi-Fi kept on until the next power-up."); }
 void apKeep() {
   const uint32_t now = millis();
   const bool sta = pc.ssid[0] && WiFi.status() == WL_CONNECTED;

@@ -1,6 +1,6 @@
 # PC setup: the finder drives the mount through your Windows PC
 
-The main way to use SFT (decided 6 Dec 2026). The mount's USB cable goes to the Windows PC at the scope, the PC you already run NINA, SharpCap or FireCapture on. The finder reaches the mount over WiFi through the PC's mount driver, using **ASCOM Alpaca**. You press **Find the Sun**: it slews there, searches if needed, calibrates, centres and holds.
+The main way to use SFT (decided 6 Dec 2026). The mount's USB cable goes to the Windows PC at the scope, the PC you already run NINA, SharpCap or FireCapture on. The finder reaches the mount over Wi-Fi through the PC's mount driver, using **ASCOM Alpaca**. You press **Find the Sun**: it slews there, searches if needed, calibrates, centres and holds.
 
 No handset is needed, and no software from us goes on the PC: everything below is free, standard ASCOM.
 
@@ -36,7 +36,7 @@ The standard Windows layer for astronomy devices, from https://ascom-standards.o
 | Mount | Driver |
 |---|---|
 | Sky-Watcher (EQ6-R, HEQ5, EQM-35, AZ-EQ6…) | **GSServer** (free) or EQMOD |
-| Sky-Watcher on WiFi or with SynScan USB | **SynScan App** (Windows) with Sky-Watcher's "SynScan App Driver" |
+| Sky-Watcher on Wi-Fi or with SynScan USB | **SynScan App** (Windows) with Sky-Watcher's "SynScan App Driver" |
 | ZWO AM3 / AM5 / AM7 | ZWO's ASCOM mount driver, from ZWO's download page |
 | iOptron (CEM, GEM) | iOptron Commander / iOptron ASCOM driver |
 | Celestron | Celestron's ASCOM driver (CPWI, or the Unified driver through the handset) |
@@ -64,9 +64,9 @@ Plug the mount's USB straight into the PC. Mounts with a USB socket on the mount
 
 ## The network
 The finder and the PC must be able to reach each other. Any of these works:
-- **At home:** the PC on the home WiFi or wired. On the finder's page, **Mount ▸ Network and PC address**, set **Second WiFi network** to the home WiFi.
+- **At home:** the PC on the home Wi-Fi or wired. On the finder's page, **Mount ▸ Network and PC address**, set **Second Wi-Fi network** to the home Wi-Fi.
 - **In the field:** turn on the PC's mobile hotspot (Windows Settings ▸ Network ▸ Mobile hotspot), and set the finder's second network to it.
-- **Or:** join the PC to the finder's own WiFi (`SolarFinder`). The PC then has no internet while it's joined.
+- **Or:** join the PC to the finder's own Wi-Fi (`SolarFinder`). The PC then has no internet while it's joined.
 
 Leave **PC address** blank and the finder finds the PC by Alpaca discovery. If discovery is blocked, type the PC's IP address.
 

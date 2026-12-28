@@ -14,7 +14,7 @@ Needs the Arduino IDE, whose arduino-cli merges the sketch's .ino files the same
 - the Arduino clock runs on simulated time, so an hour takes seconds;
 - the camera draws the Sun as a soft disc where the mount points it;
 - the web server and settings storage do nothing, or keep things in memory;
-- WiFi requests go to the pretend Alpaca server or ASIAIR in `sim_main.cpp`.
+- Wi-Fi requests go to the pretend Alpaca server or ASIAIR in `sim_main.cpp`.
 
 `SIM_SHIFT_MS=100 ./run.sh NAME` starts the clock a little later: the same scenario with other luck. `main-closeup-off` passes about 6 to 8 times in 10 (its limit is about the finder's own "close enough"), so try a few before blaming a change.
 The ST-4 scenarios went with the ST-4 code (25 Dec 2026); results below from before then count them.
@@ -39,7 +39,7 @@ The ST-4 scenarios went with the ST-4 code (25 Dec 2026); results below from bef
   - the holding error stays under a limit, measured along RA only for RA-only runs;
   - an expected log line appears (a recalibration after a flip, for instance);
   - there is no false "wrong way" recalibration.
-- **The finder's own WiFi** (`ap-*`, added 8 Dec 2026), with the finder on the ASIAIR's network:
+- **The finder's own Wi-Fi** (`ap-*`, added 8 Dec 2026), with the finder on the ASIAIR's network:
   - it turns itself off with no phone on it and the mount link open, with the finder idle (`ap-off`) or holding the
     Sun steadily (`ap-holding`; not while slewing, calibrating or first centring);
   - it stays on while a phone is on it (`ap-phone`);

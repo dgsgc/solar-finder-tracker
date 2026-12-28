@@ -1484,7 +1484,7 @@ void setup() {
   netWatch();
   WiFi.softAP(apName(), AP_PASSWORD, AP_CHANNEL);
   WiFi.setSleep(false);  // no WiFi power saving: it adds delay to every reply
-  logMsg("WiFi AP '%s' up. Open http://%s.local or http://%s", apName(), hostName(), WiFi.softAPIP().toString().c_str());
+  logMsg("Wi-Fi AP '%s' up. Open http://%s.local or http://%s", apName(), hostName(), WiFi.softAPIP().toString().c_str());
   dnsUpdate();
   if (CAPTIVE_PORTAL && !targetSet()) apCaptiveUri();
   if (MDNS.begin(hostName())) MDNS.addService("http", "tcp", 80);

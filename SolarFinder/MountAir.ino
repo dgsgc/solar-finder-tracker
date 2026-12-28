@@ -137,7 +137,7 @@ static bool airRelayFind() {
     return true;
   });
   searched = true;
-  if (!all) logMsg("No Astro Rig Monitor found on the WiFi: connecting to the ASIAIR directly.");
+  if (!all) logMsg("No Astro Rig Monitor found on the Wi-Fi: connecting to the ASIAIR directly.");
   // A computer with both a cable and WiFi has an address for each, and one may not answer from here (26 Dec 2026: 10 minutes
   // without the mount): try them all.
   bool got = false;
@@ -332,7 +332,7 @@ bool airOpen() {
   } else if (WiFi.status() == WL_CONNECTED) {
     ip = WiFi.gatewayIP();  // on the ASIAIR's own hotspot, the ASIAIR is the gateway
   } else {
-    snprintf(al.err, sizeof(al.err), "Join the ASIAIR's WiFi (Second WiFi network), or type the ASIAIR's address");
+    snprintf(al.err, sizeof(al.err), "Join the ASIAIR's Wi-Fi (Second Wi-Fi network), or type the ASIAIR's address");
     return false;
   }
   if ((uint32_t)ip != (uint32_t)al.ip) airC.stop();
